@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import ErrorCodesPanel from '../src/components/ErrorCodesPanel';
 import PublicResearch from '../src/components/PublicResearch';
+import Edm010Guide, { ResearchCredits } from '../src/components/Edm010Guide';
 import { ErrorManagerPanel } from '../src/components/ErrorManagerPanel';
 import { ResearchCodeButton } from '../src/components/ResearchCodeButton';
 import { UartErrorList } from '../src/components/UartErrorList';
@@ -40,14 +41,29 @@ it('opens Research on Overview and preserves the direct error lookup workflow', 
   expect(overview).toContain('aria-current="page"');
   expect(overview).toContain('Research toolkit');
   expect(overview).toContain('>Sign in</a>');
-  expect(overview).toContain('GitHub evidence');
+  expect(overview).toContain('Credits');
+  expect(overview).not.toContain('GitHub evidence');
   expect(overview).not.toContain('Find a code or research topic');
   const lookup = renderToStaticMarkup(<PublicResearch initialCode="80871055" onDiagnostic={onDiagnostic}/>);
   expect(lookup).toContain('aria-current="page"');
   expect(lookup).toContain('value="80871055"');
   expect(lookup).toContain('Flash Controller');
   expect(lookup).toContain('Find community cases for');
-  expect(lookup).toContain('/docs/evidence/808710xx.md');
+  expect(lookup).toContain('Browse ErrorManager findings');
+  expect(lookup).not.toContain('github.com');
   const raw = renderToStaticMarkup(<PublicResearch initialCode="private raw log 80871055" onDiagnostic={onDiagnostic}/>);
   expect(raw).not.toContain('Find community cases for');
+});
+
+
+it('shows the EDM-010 guide, revision-specific clues, credits, and the in-Studio case link', () => {
+  const guide = renderToStaticMarkup(<Edm010Guide openCase={() => {}} initialQuery="C3636.1"/>);
+  expect(guide).toContain('EDM-010 Bench Guide');
+  expect(guide).toContain('C3636.1');
+  expect(guide).toContain('IC7002 marking needs confirmation');
+  expect(guide).toContain('case=c0adc9e4-aebf-402c-8940-cf0908e8092c');
+  expect(guide).not.toContain('github.com');
+  const credits = renderToStaticMarkup(<ResearchCredits/>);
+  expect(credits).toContain('TY Khan / TYKhan.Tech');
+  expect(credits).toContain('https://www.facebook.com/Pkznl');
 });

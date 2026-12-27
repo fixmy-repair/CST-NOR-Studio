@@ -6,6 +6,9 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Added the EDM-010 Bench Guide with original diagrams, searchable rail references, and a public Credits page.
+- Removed public GitHub evidence links and counters. Component links use stable case IDs.
+
 - Case and repair submissions can include photos from a camera or photo library. The owner reviews the selected photos before publication, and a GitHub link is no longer required.
 - Comments publish after Cloudflare verification. Commenters can edit or remove their own comments, and the site owner can moderate comments and remove cases. Anyone can report a case or comment to the owner dashboard.
 - Simplified Research Studio sign-in and signup after the owner account was enrolled. Owner sign-in still verifies an authenticator code.

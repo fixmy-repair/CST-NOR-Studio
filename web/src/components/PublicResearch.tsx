@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
+import { Activity, BookOpen, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, HeartHandshake, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
 import { findPublicResearch, norRecordFieldQuery, publicResearchLabels, type NorResearchLocation, type PublicResearchScope } from '../lib/public-research';
 import type { ResearchShellActions } from './ResearchNavigation';
 import PrototypeResearchShell from './PrototypeResearchShell';
@@ -13,19 +13,14 @@ import { lookupCodeFamilyMask } from '../lib/code-search';
 import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
-import { fieldCatalogRevision, isNorFieldKey, norFieldEvidence, norFieldResearchUrl } from '../lib/nor-field-reference';
-import { catalogCommitUrl, catalogReceiptPath, readCatalogReceipt } from '../research/catalog-receipt';
+import { isNorFieldKey, norFieldResearchUrl } from '../lib/nor-field-reference';
+import Edm010Guide, { ResearchCredits } from './Edm010Guide';
 import PublicCaseTemplates, { loadLocalTemplates, storeLocalTemplates } from './PublicCaseTemplates';
 import { fetchCommunity } from '../community/client';
 import { accountUrl, useCommunityAccount } from '../community/account-client';
 
-declare const __CST_FIELD_CATALOG_SHA256__: string;
 
 const pageSize = 12;
-const evidenceRepository = 'https://github.com/fixmy-repair/CST-NOR-Studio/tree/main/docs/evidence';
-const flashControllerSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/808710xx.md';
-const norRecordSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/nor-error-manager-records.md';
-const boardMappingSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/board-mapping-case-evidence.md';
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'cases', label: 'Cases', icon: ClipboardList },
@@ -40,7 +35,8 @@ const sections = [
   { id: 'firmware', label: 'EMC firmware', icon: Cpu },
   { id: 'replay', label: 'Replay evidence', icon: FlaskConical },
   { id: 'all', label: 'Search all research', icon: Search },
-  { id: 'sources', label: 'Sources and release history', icon: Database },
+  { id: 'edm010', label: 'EDM-010 Bench Guide', icon: BookOpen },
+  { id: 'credits', label: 'Credits', icon: HeartHandshake },
 ] as const;
 type Section = (typeof sections)[number]['id'];
 type ResearchDiagnosticSearch = DiagnosticSearch & { measurements?: boolean };
@@ -68,10 +64,11 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       const value = requested.get(key) ?? '';
       return communityId.test(value) ? value : '';
     };
-    const category = requested.get('scope');
+    const requestedScope = requested.get('scope');
+    const category = requestedScope === 'sources' ? 'credits' : requestedScope;
     const scope = category && (category === 'all' || category === 'repairs' || category === 'evidence'
-      || category === 'sources' || Object.hasOwn(publicResearchLabels, category))
-      ? category as PublicResearchScope | 'repairs' | 'evidence' | 'sources' : null;
+      || category === 'edm010' || category === 'credits' || Object.hasOwn(publicResearchLabels, category))
+      ? category as PublicResearchScope | 'repairs' | 'evidence' | 'edm010' | 'credits' : null;
     const query = (requested.get('q') ?? '').trim();
     const code = researchErrorCode(query) ?? undefined;
     const mask = requested.get('mask');
@@ -107,27 +104,15 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
     (landing.scope === 'evidence' || landing.scope === 'repairs') && !initialCode ? landing.filter : {});
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
-    || section === 'evidence' || section === 'templates' || section === 'repairs' || section === 'sources'
+    || section === 'evidence' || section === 'templates' || section === 'repairs' || section === 'edm010' || section === 'credits'
     || section === 'diagnostic' || (section === 'board' && !query) ? null : section;
   const results = useMemo(() => scope ? findPublicResearch(query, scope).filter(group => group.rows.length) : [], [query, scope]);
-  const [fieldCatalogUrl, setFieldCatalogUrl] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
     void fetchCommunity<{ connected: boolean }>('?view=status', undefined, controller.signal)
       .then(state => { if (!controller.signal.aborted) setConnected(state.connected); }).catch(() => {});
     return () => controller.abort();
   }, []);
-  const hasFieldResults = results.some(group => group.kind === 'field');
-  useEffect(() => {
-    if (!hasFieldResults || fieldCatalogUrl || typeof __CST_FIELD_CATALOG_SHA256__ === 'undefined') return;
-    const controller = new AbortController();
-    void fetch('/catalog-release.json', { cache: 'no-store', signal: controller.signal }).then(async response => {
-      if (!response.ok) return;
-      const url = fieldCatalogRevision(await response.json(), __CST_FIELD_CATALOG_SHA256__);
-      if (url && !controller.signal.aborted) setFieldCatalogUrl(url);
-    }).catch(() => {});
-    return () => controller.abort();
-  }, [hasFieldResults, fieldCatalogUrl]);
 
   function navigate(next: Section) {
     setQuery('');
@@ -183,7 +168,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
 
   return <div className="public-research">
     <PrototypeResearchShell sections={sections} current={section} onChange={navigate} tools={tools} back={back}
-      connected={connected} trail={activeCase ? 'Case details' : undefined} onSources={() => navigate('sources')}
+      connected={connected} trail={activeCase ? 'Case details' : undefined} onCredits={() => navigate('credits')}
       action={<><a className="btn community-account-link" href={accountUrl}>{canContribute ? (account.role === 'owner' ? 'Owner dashboard' : 'Contributor account') : 'Sign in'}</a>
       {canContribute && <button className="btn primary" type="button" onClick={() => {
         if (section !== 'cases') navigate('cases');
@@ -199,7 +184,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} templates={[...builtInCaseTemplates, ...savedTemplates]}
           initialComparison={landing.comparison} canContribute={canContribute} canModerate={canContribute && account.role === 'owner'}
-          onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
+          onSequence={openSequence} onBoard={board => recordedBoard(board) === 'EDM-010' ? navigate('edm010') : openFinding('board', recordedBoard(board) ?? board)}
           openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="panel"><div className="section-head"><h2>Research toolkit</h2></div><div className="toolkit">
             {toolkitItems.map(({ id, label, icon: Icon, description }) => <button key={id} type="button" onClick={() => navigate(id)}>
@@ -216,7 +201,8 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {section === 'repairs' && <PublicRepairOutcomes key={filterKey} initialCode={diagnosticFilter.code ?? ''}
         initialSequence={diagnosticFilter.sequence} initialBoard={diagnosticFilter.board} initialMask={diagnosticFilter.mask}
         open={openCase} onDiagnostic={onDiagnostic}/>}
-      {section === 'sources' && <PublicSources/>}
+      {section === 'edm010' && <Edm010Guide openCase={openCase} initialQuery={query}/>}
+      {section === 'credits' && <ResearchCredits/>}
       {filteredEvidence && <>
         <button className="button research-fit" type="button" onClick={() => setDiagnosticFilter({})}>Browse all evidence</button>
         <PublicCaseEvidence key={filterKey} {...diagnosticFilter} initialFamily={!!diagnosticFilter.mask}
@@ -233,7 +219,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
           <button type="button" className="button" onClick={openRepairs}>Find repair outcomes for <code>{caseCode}</code></button>
           {!hasNorRecord && lookupErrorManagerCode(caseCode) && <button type="button" className="button"
             onClick={() => openFinding('field', 'partition1/ErrorManager')}>Browse stored NOR Error Manager fields</button>}
-          {caseCode.startsWith('808710') && <a className="button" href={flashControllerSource} target="_blank" rel="noopener noreferrer">GitHub evidence for 808710xx <ArrowUpRight size={15}/></a>}
+          {caseCode.startsWith('808710') && <button type="button" className="button" onClick={() => { navigate('diagnostic'); setQuery(caseCode); }}>Browse ErrorManager findings</button>}
         </div>}
         {!caseCode && caseStep && <button type="button" className="button" onClick={openRepairs}>Find repair outcomes for PSQ <code>{caseStep}</code></button>}
         <p role="status">{total ? `${total.toLocaleString()} matching records` : 'No matching research records.'}</p>
@@ -244,7 +230,6 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
         <div className="button-row">
           {norFields && query !== norFields && <button type="button" className="button" onClick={() => openFinding('field', norFields)}>View this slot’s field definitions</button>}
           {query === norFields && <button type="button" className="button" onClick={() => openFinding('all', initialCode)}>Back to error code <code>{initialCode}</code></button>}
-          <a className="button" href={norRecordSource} target="_blank" rel="noopener noreferrer">NOR record evidence <ArrowUpRight size={15}/></a>
         </div>
       </section>}
       {scope && (caseCode || caseStep) &&
@@ -255,7 +240,6 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
           {rows.length > limit && <small>{limit} of {rows.length.toLocaleString()}</small>}
         </div>
         <ul className="public-research-results">{rows.slice(0, limit).map(row => {
-          const evidence = kind === 'field' ? norFieldEvidence(row.id) : undefined;
           return <li key={row.id}>
           <details open={kind === 'field' && isNorFieldKey(query) ? true : undefined}>
             <summary><strong>{row.title}</strong><small>{row.context}</small></summary>
@@ -277,8 +261,6 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
             </details>}
             {row.fingerprint && <p>EMC body SHA-256 <code className="emc-fingerprint">{row.fingerprint}</code></p>}
             {row.peripheralFirmware && <p>{row.peripheralFirmware.name} image SHA-256 <code className="emc-fingerprint">{row.peripheralFirmware.sha256}</code></p>}
-            {row.peripheralFirmware && <a className="button" href="https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/usb-pdc-replays.md"
-              target="_blank" rel="noopener noreferrer">USB-PDC evidence <ArrowUpRight size={15}/></a>}
             {!!row.callbacks?.length && <div className="table-wrap public-emc-callbacks">
               <table>
                 <caption>Firmware-scoped PSQ callbacks</caption>
@@ -294,12 +276,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
             {row.source && <p className="muted">{row.source}</p>}
             {kind === 'field' && <div className="button-row">
               <a className="button" href={norFieldResearchUrl(row.id)}>Field permalink</a>
-              {fieldCatalogUrl && <a className="button" href={fieldCatalogUrl} target="_blank" rel="noopener noreferrer">Catalog revision <ArrowUpRight size={15}/></a>}
-              {evidence && <a className="button" href={evidence} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             </div>}
-            {row.board && <a className="button" href={boardMappingSource} target="_blank" rel="noopener noreferrer">
-              Board mapping evidence <ArrowUpRight size={15}/>
-            </a>}
             {row.evidence && <details className="public-evidence-source">
               <summary>Source fingerprints</summary>
               <p>{row.evidence.file} <code className="emc-fingerprint">{row.evidence.sha256}</code></p>
@@ -319,28 +296,4 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {hasMore && <button className="button research-fit" type="button" onClick={() => setLimit(value => value + pageSize)}>Show more results</button>}
     </PrototypeResearchShell>
   </div>;
-}
-
-function PublicSources() {
-  const [commit, setCommit] = useState<string | null>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void readCatalogReceipt(() => fetch(catalogReceiptPath, { cache: 'no-store', signal: controller.signal }))
-      .then(status => {
-        if (controller.signal.aborted) return;
-        const source = status.receipt?.source;
-        setCommit(source?.kind === 'github' ? source.commit : null);
-      });
-    return () => controller.abort();
-  }, []);
-  return <section className="card">
-    <h2>Published research</h2>
-    {commit ? <p>Catalog revision <a href={catalogCommitUrl(commit)} target="_blank" rel="noopener noreferrer"><code>{commit.slice(0, 12)}</code></a></p>
-      : <p role="status">{commit === null ? 'Catalog revision unavailable.' : 'Checking the catalog revision…'}</p>}
-    <div className="button-row">
-      <a className="button" href={evidenceRepository} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>
-      <a className="button" href="https://github.com/fixmy-repair/CST-NOR-Studio/commits/main/docs/evidence" target="_blank"
-        rel="noopener noreferrer">Evidence revision history <ArrowUpRight size={15}/></a>
-    </div>
-  </section>;
 }

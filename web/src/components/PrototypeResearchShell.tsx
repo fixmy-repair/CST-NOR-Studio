@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronDown, CircuitBoard, Database, Globe2, Menu, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ChevronDown, CircuitBoard, Globe2, HeartHandshake, Menu, type LucideIcon } from 'lucide-react';
 import type { ResearchShellActions } from './ResearchNavigation';
 import '../styles/research.css';
 import '../styles/research-prototype.css';
 
 export default function PrototypeResearchShell<Section extends string>({
-  sections, current, onChange, children, tools, back, action, connected, trail, onSources,
+  sections, current, onChange, children, tools, back, action, connected, trail, onCredits,
 }: ResearchShellActions & {
   sections: readonly { id: Section; label: string; icon: LucideIcon }[];
   current: Section;
@@ -14,11 +14,11 @@ export default function PrototypeResearchShell<Section extends string>({
   action: ReactNode;
   connected: boolean;
   trail?: string;
-  onSources: () => void;
+  onCredits: () => void;
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const primary = sections.slice(0, 7);
-  const catalogs = sections.slice(7);
+  const catalogs = sections.slice(7).filter(section => section.id !== 'credits');
 
   const sectionLink = ({ id, label, icon: Icon }: typeof sections[number]) => <button key={id} type="button"
     className={`nav-item${id === current ? ' active' : ''}`} aria-current={id === current ? 'page' : undefined}
@@ -42,7 +42,7 @@ export default function PrototypeResearchShell<Section extends string>({
       </details>}
       <div className="sidebar-footer">
         <div className="privacy"><Globe2 size={19} aria-hidden="true"/><div><strong>Public workspace</strong><small>Hosted research database</small></div></div>
-        <button type="button" className="nav-item" onClick={() => { onSources(); setMobileMenu(false); }}><Database size={18}/> GitHub evidence</button>
+        <button type="button" className="nav-item" onClick={() => { onCredits(); setMobileMenu(false); }}><HeartHandshake size={18}/> Credits</button>
       </div>
     </aside>
     {mobileMenu && <button type="button" className="scrim" aria-label="Close navigation" onClick={() => setMobileMenu(false)}/>}

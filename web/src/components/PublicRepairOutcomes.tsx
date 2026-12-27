@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import { fetchCommunity } from '../community/client';
 import { codeRange, communityPageSize, recordedBoard, recordedCode, recordedSequence, repairResults,
   type CommunityRepairPage, type RepairResult } from '../community/contract';
@@ -115,9 +114,6 @@ export default function PublicRepairOutcomes({ initialCode, initialSequence, ini
               {record.diagnostic.relation === 'contradicts' ? 'Contradicting diagnostic' : 'Linked diagnostic'}{' '}
               <code>{[record.diagnostic.code, record.diagnostic.sequence && `PSQ ${record.diagnostic.sequence}`].filter(Boolean).join(' · ')}</code>
             </button>}
-            {record.source && <a className="button" href={record.source} target="_blank" rel="noopener noreferrer">
-              Original source <ArrowUpRight size={15}/>
-            </a>}
           </div>
         </article>)}
         {(offset > 0 || response.more) && <div className="button-row">

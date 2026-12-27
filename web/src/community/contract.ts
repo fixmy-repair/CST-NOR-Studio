@@ -75,7 +75,6 @@ export interface CommunityCase {
   status: string;
   createdAt: string;
   records: number;
-  evidence?: string | null;
   edition?: string;
   boardNotes?: string;
   code?: string | null;
@@ -83,6 +82,8 @@ export interface CommunityCase {
   codes?: string[];
   sequences?: string[];
 }
+
+export type CommunityCaseLink = Pick<CommunityCase, 'id' | 'title'>;
 
 export interface ArchivedEvidenceLink {
   id: string;
@@ -121,7 +122,7 @@ export interface CommunityRecord {
 
 export interface CommunityOverview {
   cases: CommunityCase[];
-  counts: { cases: number; records: number; repairs: number; backed: number };
+  counts: { cases: number; records: number; repairs: number };
   more: boolean;
   matching?: number;
   caseStatusCounts?: { investigating: number; resolved: number };

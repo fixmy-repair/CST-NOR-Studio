@@ -76,7 +76,7 @@ async function post(data: Record<string, unknown>, headers?: Record<string, stri
   return result;
 }
 
-it('keeps contributor reports pending and releases only the reviewed text and cited evidence', async () => {
+it('keeps contributor reports pending and publishes reviewed text and keeps its source in storage', async () => {
   const draft = await submit({ action: 'case', title: 'Pending private draft', symptoms: 'Unreviewed text' });
   expect(draft.status).toBe(202);
   const { id } = await draft.json();
@@ -96,9 +96,10 @@ it('keeps contributor reports pending and releases only the reviewed text and ci
   expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(1);
   expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(0);
   expect(await (await get(`?case=${id}`)).json()).toMatchObject({
-    case: { title: 'Reviewed case', evidence, records: 1, edition: 'Disc', boardNotes: 'Measure standby rails.' },
-    records: [{ id: record.id, source: evidence }],
+    case: { title: 'Reviewed case', records: 1, edition: 'Disc', boardNotes: 'Measure standby rails.' },
+    records: [{ id: record.id, source: '' }],
   });
+  expect(sqlite.prepare('SELECT source FROM community_records WHERE id=?').get(record.id)).toEqual({ source: evidence });
   const pendingRepair = await submit({ action: 'record', caseId: id, kind: 'repair', title: 'Pending repair', notes: 'Original report' });
   expect(pendingRepair.status).toBe(202);
   const repairId = (await pendingRepair.json()).id;
@@ -246,7 +247,7 @@ it('returns one published diagnostic record per case, ranking same-step matches 
   });
 });
 
-it('links Markdown evidence and counts account-free repair votes once per browser', async () => {
+it('preserves linked case records and counts public repair votes once per browser', async () => {
   const submission = await post({ action: 'case', title: 'Shutdown', board: 'EDM-044', symptoms: 'Powers off after two seconds.' });
   expect(submission.status).toBe(202);
   const { id: caseId } = await submission.json();
@@ -267,10 +268,10 @@ it('links Markdown evidence and counts account-free repair votes once per browse
   const detail = await get('?case=' + caseId, cookie);
   expect(detail.headers.get('Cache-Control')).toBe('no-store');
   expect((await detail.json()).records).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: relatedId, source: markdown, code: '80871055', sequence: '204A' }),
+    expect.objectContaining({ id: relatedId, source: '', code: '80871055', sequence: '204A' }),
     expect.objectContaining({ id: recordId, votes: 1, voted: 1, relatedId, relatedTitle: 'Captured diagnostic' }),
   ]));
-  expect((await (await get('?q=80871055')).json()).counts).toEqual({ cases: 1, records: 2, repairs: 1, backed: 1 });
+  expect((await (await get('?q=80871055')).json()).counts).toEqual({ cases: 1, records: 2, repairs: 1 });
   expect((await (await get('?q=80871055')).json()).cases).toHaveLength(1);
   expect((await (await get('?q=PSQ+204a')).json()).cases).toHaveLength(1);
   expect((await (await get('?q=2039')).json()).cases).toHaveLength(0);
@@ -838,4 +839,19 @@ it('keeps uploaded photos private until approved, strips metadata, and shows pho
   expect((await submit({ action: 'remove-case', id: caseId }, { Cookie: owner })).status).toBe(200);
   expect((await image(photo)).status).toBe(404);
   expect((await image(repairPhoto)).status).toBe(404);
+});
+
+
+it('looks up related public cases by stable ID without publishing source links or hidden cases', async () => {
+  const { id: visible } = await (await post({ action: 'case', title: 'Component test case', symptoms: 'Single beep' })).json();
+  const { id: hidden } = await (await post({ action: 'case', title: 'Removed test case', symptoms: 'Worn connector' })).json();
+  const { id: pending } = await (await submit({ action: 'case', title: 'Pending test case', symptoms: 'No video' })).json();
+  sqlite.prepare('UPDATE community_cases SET hidden=1 WHERE id=?').run(hidden);
+  const record = await post({ action: 'record', kind: 'log', caseId: visible, title: 'Diagnostic', code: '80810001',
+    notes: 'Reading from an archived case', source: 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/example.md' });
+  expect(record.status).toBe(202);
+  const links = await get(`?view=case-links&ids=${visible},${hidden},${pending}`);
+  expect(await links.json()).toEqual({ cases: [{ id: visible, title: 'Component test case' }] });
+  expect((await get('?view=case-links&ids=invalid')).status).toBe(400);
+  expect(JSON.stringify(await (await get('?view=library')).json())).not.toContain('github.com');
 });

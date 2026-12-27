@@ -1,5 +1,4 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import { benchRecordLimit, groupBenchReadings, type BenchComparisonData, type BenchRecord, type SourcedReading } from '../research/bench-comparison';
 
 type OpenRecord = (side: 0 | 1, record: BenchRecord) => ReactNode;
@@ -20,7 +19,6 @@ function ReadingColumn({ side, title, readings, recordLink }: {
         {recordLink(side, record)}
         <small>{[record.classification, record.at && new Date(record.at).toLocaleString()].filter(Boolean).join(' · ')}</small>
         {(record.code || record.sequence) && <code>{[record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</code>}
-        {record.source && <a className="text-button" href={record.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={14}/></a>}
       </li>)}
     </ul> : <p>No readings.</p>}
     {readings.length > limit && <button className="button" type="button" onClick={() => setLimit(value => value + 8)}>Show more readings</button>}

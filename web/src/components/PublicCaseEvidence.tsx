@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import { codeRange, communityPageSize, recordedBoard, recordKinds, type CommunityEvidencePage, type CommunityMeasurementPage,
   type DiagnosticSearch } from '../community/contract';
 import { fetchCommunity } from '../community/client';
@@ -110,9 +109,6 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
               <code>{[record.diagnostic.code, record.diagnostic.sequence && `PSQ ${record.diagnostic.sequence}`].filter(Boolean).join(' · ')}</code>
             </button>}
           </div>}
-          {record.source && <a className="button evidence-citation" href={record.source} target="_blank" rel="noopener noreferrer">
-            GitHub evidence <ArrowUpRight size={14} aria-hidden="true"/>
-          </a>}
         </li>)}
       </ul> : <p>No matching public evidence.</p>}
       {(offset > 0 || results.more) && <div className="button-row">

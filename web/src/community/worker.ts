@@ -235,10 +235,8 @@ const superseded = `EXISTS (
 const reviewedRelation = "COALESCE(NULLIF(l.reviewed_relation, ''), l.relation)";
 const evidenceColumns = `r.id, r.case_id AS caseId, c.title AS caseTitle, c.board,
       CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.title,
-      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt, ${superseded} AS superseded`;
+      r.code, r.sequence, '' AS source, r.classification, r.created_at AS createdAt, ${superseded} AS superseded`;
 
-const caseEvidence = `(SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
-  ORDER BY instr(source,'https://github.com/fixmy-repair/CST-NOR-Studio/blob/') <> 1, created_at, id LIMIT 1)`;
 const caseDiagnostics = `
   (SELECT json_group_array(DISTINCT r.code) FROM community_records r WHERE r.case_id=c.id AND r.hidden=0 AND r.code<>'') AS codesJson,
   (SELECT json_group_array(DISTINCT r.sequence) FROM community_records r WHERE r.case_id=c.id AND r.hidden=0 AND r.sequence<>'') AS sequencesJson`;
@@ -389,7 +387,7 @@ const comparisonRank: Record<ComparisonMode, number> = { all: -1, pair: 0, code:
 
 async function caseBenchReadings(db: CommunitySession, caseId: string) {
   const { results } = await db.prepare(`SELECT r.id, r.title, r.classification, r.created_at AS at, r.code, r.sequence,
-      r.source, r.measurements FROM community_records r
+      '' AS source, r.measurements FROM community_records r
     WHERE r.case_id = ? AND r.hidden = 0 AND r.kind = 'measurement' AND json_array_length(r.measurements) > 0
       AND NOT ${superseded}
     ORDER BY r.created_at DESC, r.id DESC LIMIT ?`)
@@ -411,7 +409,7 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
 
   const [diagnostics, leftBench, rightBench] = await Promise.all([db.prepare(`
     WITH observed AS (
-      SELECT r.id, r.case_id, r.code, r.sequence, r.created_at, r.title, r.source, r.classification, r.repair_result AS result,
+      SELECT r.id, r.case_id, r.code, r.sequence, r.created_at, r.title, '' AS source, r.classification, r.repair_result AS result,
         CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, ${superseded} AS superseded
       FROM community_records r JOIN community_cases c ON c.id = r.case_id
       WHERE r.case_id IN (?, ?) AND r.hidden = 0 AND c.hidden = 0 AND (r.code <> '' OR r.sequence <> '')
@@ -480,6 +478,13 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (searchParams.get('view') === 'library') return response(await evidenceLibrary(db, searchParams, offset));
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'case-links') {
+        const ids = (searchParams.get('ids') ?? '').split(',');
+        if (ids.length > 40 || ids.some(id => !communityId.test(id))) throw new CommunityError('Check the related case IDs.');
+        const cases = await db.prepare(`SELECT id,title FROM community_cases WHERE hidden=0
+          AND id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC,id DESC`).bind(JSON.stringify(ids)).all();
+        return response({ cases: cases.results });
+      }
       if (searchParams.get('view') === 'status') {
         await db.prepare('SELECT id FROM community_cases LIMIT 1').first();
         return response({ connected: true });
@@ -490,8 +495,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (id !== null) {
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
         const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount}, c.edition, c.board_notes AS boardNotes,
-          (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence,
-          ${caseEvidence} AS evidence
+          (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence
           FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
@@ -508,7 +512,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         }
         const { results } = await db.prepare(`
           SELECT r.id, CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind,
-            r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
+            r.title, r.notes, r.code, r.sequence, '' AS source, r.classification, related.id AS relatedId,
             r.soc_temperature_c AS socTemperatureC, r.ambient_temperature_c AS ambientTemperatureC,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt, ${superseded} AS superseded,
             r.repair_result AS result, r.verification, r.measurements, validated.id AS validatesRepair, validated.title AS validatesTitle,
@@ -560,7 +564,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         OR instr(lower(c.model), ?) OR instr(lower(c.symptoms), ?) OR instr(lower(c.board_notes), ?) OR ${queryRecordMatch})`;
       const query = [term, term, term, term, term, term, term, term, recordedCode(term), recordedSequence(term)];
       const { results } = await db.prepare(`
-        SELECT ${caseColumns}, ${recordCount}, COUNT(*) OVER() AS matching, c.edition, ${caseEvidence} AS evidence, ${caseDiagnostics},
+        SELECT ${caseColumns}, ${recordCount}, COUNT(*) OVER() AS matching, c.edition, ${caseDiagnostics},
           (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence
         FROM community_cases c WHERE c.hidden = 0 AND ${searchCaseMatch}
         ${board ? (caseView ? 'AND instr(upper(c.board), ?)' : `AND ${boardMatches}`) : ''}
@@ -571,7 +575,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         .all<CommunityCase & { matching: number; codesJson: string; sequencesJson: string }>();
       const counts = await db.prepare(`
         SELECT (SELECT COUNT(*) FROM community_cases WHERE hidden = 0) AS cases, COUNT(*) AS records,
-          COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs, COUNT(*) FILTER(WHERE r.source <> '') AS backed
+          COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs
         FROM community_records r JOIN community_cases c ON c.id = r.case_id
         WHERE r.hidden = 0 AND c.hidden = 0
       `).first();

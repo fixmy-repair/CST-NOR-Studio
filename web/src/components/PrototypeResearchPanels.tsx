@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { CircuitBoard, ExternalLink, FileText, Plus, Terminal } from 'lucide-react';
+import { CircuitBoard, FileText, Plus, Terminal } from 'lucide-react';
 import { fetchCommunity } from '../community/client';
-import { communityPageSize, recordKinds, type CommunityEvidencePage, type CommunityOverview } from '../community/contract';
+import { communityId, communityPageSize, recordKinds, type CommunityCaseLink, type CommunityEvidencePage, type CommunityOverview } from '../community/contract';
 import { registryComponents, researchCollections, type RegistryComponent, type ResearchCollection, type ResearchFinding } from '../research/prototype-public-catalog';
 import ResearchDialog from './ResearchDialog';
+import { edm010GuideUrl } from '../research/edm010-guide';
 
 type OpenCase = (id: string, record?: string) => void;
 
@@ -21,17 +22,12 @@ export function PrototypePanel({ title, action, children }: { title: string; act
   return <section className="panel"><div className="section-head"><h2>{title}</h2>{action}</div>{children}</section>;
 }
 
-function shortEvidence(url: string) {
-  return url.split('#')[0]?.split('/').at(-1);
-}
-
 const componentStorage = 'cst-research-components-v1';
 const fields = [
   { key: 'name', label: 'Component / reference designator', placeholder: 'IC7002', max: 160 },
   { key: 'edm', label: 'EDM applicability', placeholder: 'EDM-010, EDM-020', max: 160 },
   { key: 'location', label: 'Board location', placeholder: 'Side, zone, landmarks or boardview coordinates', max: 240 },
   { key: 'nets', label: 'Nets / pins', placeholder: 'GP_I2C_SCL, GP_I2C_SDA', max: 240 },
-  { key: 'url', label: 'Evidence URL', placeholder: 'https://…', max: 640 },
   { key: 'notes', label: 'Notes / validation', placeholder: '', max: 2500 },
 ] as const;
 
@@ -39,31 +35,32 @@ function loadLocalComponents(): RegistryComponent[] {
   try {
     const list: unknown = JSON.parse(localStorage.getItem(componentStorage) ?? '[]');
     if (!Array.isArray(list)) return [];
-    return list.filter(item => item && typeof item.id === 'string' && Array.isArray(item.caseEvidence)
-      && item.caseEvidence.every((link: unknown) => typeof link === 'string')
-      && fields.every(({ key, max }) => typeof item[key] === 'string' && item[key].length <= max)).slice(0, 60);
+    return list.filter(item => item && typeof item.id === 'string'
+      && fields.every(({ key, max }) => typeof item[key] === 'string' && item[key].length <= max)).slice(0, 60)
+      .map(item => ({ id: item.id, name: item.name, edm: item.edm, location: item.location, nets: item.nets, notes: item.notes,
+        relatedCaseIds: Array.isArray(item.relatedCaseIds) ? item.relatedCaseIds.filter((id: unknown) => typeof id === 'string' && communityId.test(id)) : [] }));
   } catch {
     return [];
   }
-}
-
-function validEvidenceUrl(value: string) {
-  try { return new URL(value).protocol === 'https:' ? value : ''; }
-  catch { return ''; }
 }
 
 export function PrototypeComponents({ open }: { open: OpenCase }) {
   const [local, setLocal] = useState(loadLocalComponents);
   const [editing, setEditing] = useState<RegistryComponent | null>();
   const [error, setError] = useState('');
-  const [caseIndex, setCaseIndex] = useState<CommunityOverview['cases']>([]);
+  const [caseIndex, setCaseIndex] = useState<CommunityCaseLink[]>([]);
   const baseIds = new Set(registryComponents.map(item => item.id));
-  const components = [...registryComponents.map(item => local.find(saved => saved.id === item.id) ?? item),
+  const components = [...registryComponents.map(item => {
+    const saved = local.find(component => component.id === item.id);
+    return saved ? { ...saved, relatedCaseIds: item.relatedCaseIds } : item;
+  }),
     ...local.filter(item => !baseIds.has(item.id))];
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchCommunity<CommunityOverview>('', undefined, controller.signal)
+    const ids = [...new Set(registryComponents.flatMap(item => item.relatedCaseIds))];
+    const params = new URLSearchParams({ view: 'case-links', ids: ids.join(',') });
+    void fetchCommunity<{ cases: CommunityCaseLink[] }>(`?${params}`, undefined, controller.signal)
       .then(data => { if (!controller.signal.aborted) setCaseIndex(data.cases); }).catch(() => {});
     return () => controller.abort();
   }, []);
@@ -79,8 +76,7 @@ export function PrototypeComponents({ open }: { open: OpenCase }) {
     const values = Object.fromEntries(fields.map(({ key }) => [key, String(data.get(key) ?? '').trim()])) as
       Pick<RegistryComponent, typeof fields[number]['key']>;
     if (!values.name) return setError('Enter a component name.');
-    if (values.url && !validEvidenceUrl(values.url)) return setError('Enter an HTTPS evidence link.');
-    const next = { ...values, id: editing?.id ?? crypto.randomUUID(), caseEvidence: editing?.caseEvidence ?? [] };
+    const next = { ...values, id: editing?.id ?? crypto.randomUUID(), relatedCaseIds: editing?.relatedCaseIds ?? [] };
     try {
       const list = [...local.filter(item => item.id !== next.id), next];
       localStorage.setItem(componentStorage, JSON.stringify(list));
@@ -93,9 +89,10 @@ export function PrototypeComponents({ open }: { open: OpenCase }) {
 
   return <>
     <PrototypePageHeading title="Component registry" summary="Connect board-specific reference designators, locations, nets and evidence."
-      action={<button type="button" className="btn primary" onClick={() => edit(null)} disabled={local.length >= 60}><Plus size={17}/> Add component</button>}/>
+      action={<div className="line wrap"><a className="btn" href={edm010GuideUrl}>EDM-010 Bench Guide</a>
+        <button type="button" className="btn primary" onClick={() => edit(null)} disabled={local.length >= 60}><Plus size={17}/> Add component</button></div>}/>
     <div className="card-grid">{components.map(component => {
-      const related = new Set(component.caseEvidence.map(shortEvidence));
+      const related = new Set(component.relatedCaseIds);
       return <article className="panel component-card" key={component.id}>
         <div className="record-top"><span className="stat-icon purple"><CircuitBoard size={23} aria-hidden="true"/></span>
           <button type="button" className="btn" aria-label={`Edit ${component.name}`} onClick={() => edit(component)}>Edit</button>
@@ -104,9 +101,8 @@ export function PrototypeComponents({ open }: { open: OpenCase }) {
         <span className="tag">{component.edm || 'Revision unspecified'}</span>
         <dl><dt>Location</dt><dd>{component.location || 'Not recorded'}</dd><dt>Nets / pins</dt><dd>{component.nets || 'Not recorded'}</dd></dl>
         {component.notes && <p className="pretext">{component.notes}</p>}
-        {validEvidenceUrl(component.url) && <a href={component.url} target="_blank" rel="noreferrer">Evidence link <ExternalLink size={14}/></a>}
         <h3 className="subhead">Related cases</h3>
-        {caseIndex.filter(item => item.evidence && related.has(shortEvidence(item.evidence))).map(item =>
+        {caseIndex.filter(item => related.has(item.id)).map(item =>
           <button type="button" className="text-link" key={item.id} onClick={() => open(item.id)}>{item.title}</button>)}
       </article>;
     })}</div>
@@ -115,7 +111,7 @@ export function PrototypeComponents({ open }: { open: OpenCase }) {
         <div className="form-grid">{fields.map(({ key, label, placeholder, max }, index) =>
           <label key={key} className={`field${index >= 2 ? ' wide' : ''}`}><span>{label}</span>
             {key === 'notes' ? <textarea name={key} rows={5} maxLength={max} defaultValue={editing?.[key]}/>
-              : <input name={key} type={key === 'url' ? 'url' : 'text'} required={key === 'name'} placeholder={placeholder}
+              : <input name={key} type="text" required={key === 'name'} placeholder={placeholder}
                 maxLength={max} defaultValue={editing?.[key]}/>}
           </label>)}
         </div>
@@ -168,7 +164,6 @@ function FindingRow({ finding, open, onCode }: { finding: ResearchFinding; open:
       <strong>{finding.title}</strong></span><span className="ref-meta">{finding.source} · {finding.outcome}</span></summary>
     <div className="ref-body"><p className="pretext">{finding.notes}</p>
       {finding.sequence && <p className="footnote"><strong>Sequence</strong> <code>{finding.sequence}</code></p>}
-      <a className="evidence-link" href={finding.url} target="_blank" rel="noreferrer">Open source document <ExternalLink size={14}/></a>
       {code && <button type="button" className="text-link" onClick={() => onCode(code)}>Open in Error Codes</button>}
       {!!cases.length && <div className="links"><span>Cases with this code</span>{cases.map(item =>
         <button type="button" className="text-link" key={item.id} onClick={() => open(item.id)}>{[item.board,item.title].filter(Boolean).join(' · ')}</button>)}</div>}
@@ -248,9 +243,10 @@ export function PrototypeEvidence({ open, measurements }: { open: OpenCase; meas
         onClick={() => open(record.caseId, record.id)}><FileText size={20}/><div><b>{record.title}</b>
           <small>{[record.board, record.caseTitle, recordKinds[record.kind]].filter(Boolean).join(' · ')}</small></div>
         <span className="mono">{record.code || record.sequence}</span></button>)}
-      {!offset && referenceMatches.map(({ collection, finding }) => <a className="evidence-row" href={finding.url}
-        key={finding.title} target="_blank" rel="noreferrer"><FileText size={20}/><div><b>{finding.title}</b>
-          <small>Reference · {collection.title}</small></div><span className="mono">{finding.code || finding.outcome}</span></a>)}
+      {!offset && referenceMatches.map(({ collection, finding }) => <details className="reference-row" key={finding.title}>
+        <summary><span className="ref-title"><strong>{finding.title}</strong></span><span className="ref-meta">{collection.title}</span></summary>
+        <div className="ref-body"><p className="pretext">{finding.notes}</p><small>{finding.outcome}</small></div>
+      </details>)}
       {!loading && !data?.records.length && !referenceMatches.length && !error && <p className="muted">No matching research records.</p>}
       {!!(offset || data?.more) && <div className="line prototype-pagination"><button type="button" className="btn" disabled={!offset || loading}
         onClick={() => changePage(offset - communityPageSize)}>Previous evidence</button><button type="button" className="btn" disabled={!data?.more || loading}

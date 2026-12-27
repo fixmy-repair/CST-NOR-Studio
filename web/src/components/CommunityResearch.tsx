@@ -368,7 +368,6 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}
             {item.sequence && <button className="button" type="button" onClick={() => onSequence(item.sequence)}>PSQ <code>{item.sequence}</code></button>}
-            {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">Original source <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
             {canContribute && item.kind === 'repair' && <button className="button" type="button" disabled={working}
@@ -431,7 +430,6 @@ function ComparedRecord({ consoleCase, record }: { consoleCase: CommunityCase; r
       new Date(record.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</small>
     <code>{[record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</code>
     {!!record.superseded && <span className="research-kind">Superseded</span>}
-    {record.source && <a href={record.source} className="text-button" target="_blank" rel="noopener noreferrer">Original source <ArrowUpRight size={14}/></a>}
   </article>;
 }
 
