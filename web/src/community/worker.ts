@@ -335,7 +335,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
         const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount},
           (SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
-            ORDER BY source NOT LIKE 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/%', created_at, id LIMIT 1) AS evidence
+            ORDER BY instr(source,'https://github.com/fixmy-repair/CST-NOR-Studio/blob/') <> 1, created_at, id LIMIT 1) AS evidence
           FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
