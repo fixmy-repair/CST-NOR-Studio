@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - '.github/workflows/public-workbench.yml'
+      - 'docs/evidence/**'
       - 'web/**'
   pull_request:
     paths:
       - '.github/workflows/public-workbench.yml'
+      - 'docs/evidence/**'
       - 'web/**'
   workflow_dispatch:
 
