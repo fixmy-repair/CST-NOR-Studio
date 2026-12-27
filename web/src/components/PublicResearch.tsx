@@ -17,6 +17,7 @@ import { fieldCatalogRevision, isNorFieldKey, norFieldEvidence, norFieldResearch
 import { catalogCommitUrl, catalogReceiptPath, readCatalogReceipt } from '../research/catalog-receipt';
 import PublicCaseTemplates, { loadLocalTemplates, storeLocalTemplates } from './PublicCaseTemplates';
 import { fetchCommunity } from '../community/client';
+import { accountUrl, useCommunityAccount } from '../community/account-client';
 
 declare const __CST_FIELD_CATALOG_SHA256__: string;
 
@@ -59,6 +60,8 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   nor?: NorResearchLocation;
   onDiagnostic: (code: string) => void;
 }) {
+  const account = useCommunityAccount();
+  const canContribute = account?.stage === 'active';
   const landing = useMemo(() => {
     const requested = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
     const id = (key: string) => {
@@ -181,11 +184,12 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   return <div className="public-research">
     <PrototypeResearchShell sections={sections} current={section} onChange={navigate} tools={tools} back={back}
       connected={connected} trail={activeCase ? 'Case details' : undefined} onSources={() => navigate('sources')}
-      action={<button className="btn primary" type="button" onClick={() => {
+      action={<><a className="btn" href={accountUrl}>{account?.role === 'owner' ? 'Owner dashboard' : canContribute ? 'Contributor account' : 'Contributor sign-in'}</a>
+      {canContribute && <button className="btn primary" type="button" onClick={() => {
         if (section !== 'cases') navigate('cases');
         setTemplate(null);
         setCreating(true);
-      }}><Plus size={17}/> New case</button>}>
+      }}><Plus size={17}/> New case</button>}</>}>
       {scope && <PrototypePageHeading title={sections.find(item => item.id === section)!.label}/>}
       {section === 'board' && !scope && <PrototypeComponents open={openCase}/>}
       {section === 'diagnostic' && <PrototypeErrorManager key={query} initialCode={researchErrorCode(query) ?? undefined}
@@ -194,7 +198,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {(section === 'overview' || section === 'cases' || section === 'compare') &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} templates={[...builtInCaseTemplates, ...savedTemplates]}
-          initialComparison={landing.comparison}
+          initialComparison={landing.comparison} canContribute={canContribute}
           onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
           openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="panel"><div className="section-head"><h2>Research toolkit</h2></div><div className="toolkit">
@@ -204,6 +208,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
             </button>)}
           </div></section>}/>}
       {section === 'templates' && <PublicCaseTemplates builtIn={builtInCaseTemplates} saved={savedTemplates} onSave={saveLocalTemplate} onUse={item => {
+        if (!canContribute) { location.href = accountUrl; return; }
         navigate('cases');
         setTemplate(item);
         setCreating(true);

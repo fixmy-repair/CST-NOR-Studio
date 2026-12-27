@@ -1,0 +1,17 @@
+.community-account-page { min-height: 100dvh; }
+.community-account-page :is(input,textarea,select,button) { font: inherit; }
+.community-account { width: min(990px,calc(100% - 32px)); margin: auto; padding: 24px 0 48px; display: grid; gap: 18px; }
+.community-account-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.community-sign-in { width: min(440px,100%); margin: 12px auto; }
+.community-sign-in form,.community-review-form { display: grid; gap: 12px; }
+.community-account fieldset { border: 0; padding: 0; margin: 0; }
+.community-account .account-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 15px; }
+.community-account .setup-key { display: block; overflow-wrap: anywhere; padding: 12px; background: var(--tint); border-radius: 6px; }
+.community-account .queue-item { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.community-account .queue-item:last-child { border-bottom: 0; }
+.community-account .queue-item summary { cursor: pointer; }
+.community-account .queue-item form { margin-top: 14px; }
+.community-account .queue-diagnostics { max-height: 180px; overflow: auto; }
+.community-account .queue-danger { color: #922b43; }
+.community-account .form-grid > .wide { grid-column: 1/-1; }
+@media(max-width: 650px) { .community-account :is(input,textarea,select) { font-size: 16px; } }

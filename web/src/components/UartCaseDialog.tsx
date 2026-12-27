@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchCommunity } from '../community/client';
+import { accountUrl, useCommunityAccount } from '../community/account-client';
 import { communityPageSize, type CommunityCase, type CommunityOverview } from '../community/contract';
 import { builtInCaseTemplates } from '../research/case-templates';
 import type { UartCapture } from '../research/uart-log-capture';
@@ -14,6 +15,8 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (receipt: UartCaseReceipt) => void;
 }) {
+  const account = useCommunityAccount();
+  const canContribute = account?.stage === 'active';
   const [mode, setMode] = useState<'existing' | 'new'>('existing');
   const [templates] = useState(() => [...builtInCaseTemplates, ...loadLocalTemplates()]);
   const [query, setQuery] = useState('');
@@ -42,7 +45,7 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || (mode === 'existing' && !selectedCase)) return;
+    if (!canContribute || busy || (mode === 'existing' && !selectedCase)) return;
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
     const body = mode === 'existing' ? {
       action: 'uart-batch', caseId: selectedCase?.id, notes: values.notes, source: values.source, records,
@@ -73,6 +76,7 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
           disabled={busy} onClick={() => { setMode('new'); setError(''); }}>Start a new case</button>
       </div>
       <p className="muted">{records.length} decoded UART {records.length === 1 ? 'record' : 'records'} selected. Only decoded fields are attached.</p>
+      {!canContribute && <p>An approved contributor account is required. <a href={accountUrl} target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>.</p>}
       <fieldset className="uart-case-fields" hidden={mode !== 'existing'} disabled={mode !== 'existing' || busy}>
         <label>Search cases <input type="search" value={query} maxLength={120} placeholder="Case title, board, or model"
           onChange={event => { setQuery(event.currentTarget.value); setOffset(0); }}/></label>
@@ -100,7 +104,7 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
       {error && <p className="uart-case-error" role="alert">{error}</p>}
       <div className="button-row">
         <button type="button" className="button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="submit" className="button primary" disabled={busy || (mode === 'existing' && !selectedCase)}>Submit for review</button>
+        <button type="submit" className="button primary" disabled={!canContribute || busy || (mode === 'existing' && !selectedCase)}>Submit for review</button>
       </div>
     </form>
   </ResearchDialog>;

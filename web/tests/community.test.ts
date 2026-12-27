@@ -1,12 +1,25 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { Secret, TOTP } from 'otpauth';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { communityRequest, type CommunityEnvironment } from '../src/community/worker';
 
 const url = 'http://localhost/__cst/community';
 let sqlite: DatabaseSync;
 let env: CommunityEnvironment;
 let allowed: boolean;
+let contributor: string;
+
+function seedSession(role: 'owner' | 'contributor') {
+  const id = crypto.randomUUID();
+  const token = role === 'owner' ? 'o'.repeat(43) : 'c'.repeat(43);
+  sqlite.prepare("INSERT INTO community_members(id,username,role,status,password_hash,created_at) VALUES (?,?,?,'approved','',?)")
+    .run(id, role === 'owner' ? 'fixmy' : 'fixture-contributor', role, new Date().toISOString());
+  sqlite.prepare("INSERT INTO community_sessions(id,member_id,stage,expires_at) VALUES (?,?,'active',?)")
+    .run(createHash('sha256').update(token).digest('base64'), id, Date.now() + 60_000);
+  return '__Host-cst_session=' + token;
+}
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
@@ -14,8 +27,15 @@ beforeEach(() => {
   for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
+  contributor = seedSession('contributor');
   allowed = true;
   env = {
+    CST_AUTH_KEY: Buffer.alloc(32, 1).toString('base64'),
+    CST_OWNER_TEMP_PASSWORD: 'fixture-temporary-password',
+    CST_OWNER_SETUP_CODE: 'fixture-private-setup-code',
+    CST_TURNSTILE_HOSTNAME: 'localhost',
+    CST_TURNSTILE_SITEKEY: 'fixture-sitekey',
+    CST_TURNSTILE_SECRET: 'fixture-secret',
     COMMUNITY_LIMIT: { limit: async () => ({ success: allowed }) },
     COMMUNITY_DB: { withSession: () => ({ prepare(sql) {
       const statement = sqlite.prepare(sql);
@@ -29,11 +49,11 @@ beforeEach(() => {
     } }) },
   };
 });
-afterEach(() => sqlite.close());
+afterEach(() => { sqlite.close(); vi.unstubAllGlobals(); });
 
 const submit = (data: Record<string, unknown>, headers?: Record<string, string>) => communityRequest(new Request(url, {
   method: 'POST',
-  headers: { Origin: 'http://localhost', 'Content-Type': 'application/json', ...headers },
+  headers: { Origin: 'http://localhost', 'Content-Type': 'application/json', Cookie: contributor, ...headers },
   body: JSON.stringify(data),
 }), env);
 const get = (query: string, cookie = '') => communityRequest(new Request(url + query, { headers: { Cookie: cookie } }), env);
@@ -58,7 +78,7 @@ async function post(data: Record<string, unknown>, headers?: Record<string, stri
   return result;
 }
 
-it('keeps anonymous reports pending and releases only the reviewed text and cited evidence', async () => {
+it('keeps contributor reports pending and releases only the reviewed text and cited evidence', async () => {
   const draft = await submit({ action: 'case', title: 'Pending private draft', symptoms: 'Unreviewed text' });
   expect(draft.status).toBe(202);
   const { id } = await draft.json();
@@ -228,7 +248,7 @@ it('returns one published diagnostic record per case, ranking same-step matches 
   });
 });
 
-it('accepts account-free public cases, links Markdown evidence, and counts a repair vote once per browser', async () => {
+it('links Markdown evidence and counts account-free repair votes once per browser', async () => {
   const submission = await post({ action: 'case', title: 'Shutdown', board: 'EDM-044', symptoms: 'Powers off after two seconds.' });
   expect(submission.status).toBe(202);
   const { id: caseId } = await submission.json();
@@ -242,7 +262,7 @@ it('accepts account-free public cases, links Markdown evidence, and counts a rep
   expect(repair.status).toBe(202);
   const { id: recordId } = await repair.json();
 
-  const upvote = await post({ action: 'vote', recordId, voted: true });
+  const upvote = await post({ action: 'vote', recordId, voted: true }, { Cookie: '' });
   expect(await upvote.json()).toEqual({ votes: 1, voted: true });
   const cookie = upvote.headers.get('Set-Cookie')!.split(';')[0];
   expect(await (await post({ action: 'vote', recordId, voted: true }, { Cookie: cookie })).json()).toEqual({ votes: 1, voted: true });
@@ -608,4 +628,82 @@ it('preserves measurement values and separates linked and same-case diagnostic c
   expect((await (await get('?view=measurements&board=EDM-010&code=80810001&sequence=217F')).json()).records).toEqual([]);
   const timeline = (await (await get('?case=' + caseId)).json()).records;
   expect(timeline).toContainEqual(expect.objectContaining({ id, measurements }));
+});
+
+it('requires contributor approval and limits moderation to the enrolled owner', async () => {
+  const draft = { action: 'case', title: 'Pending new case', symptoms: 'One beep' };
+  for (const action of ['case', 'record', 'uart-case', 'uart-batch']) {
+    expect((await submit({ ...draft, action }, { Cookie: '' })).status).toBe(401);
+  }
+  expect((await get('?view=moderation', contributor)).status).toBe(403);
+  const account = { username: 'application-fixture', password: 'synthetic contributor passphrase' };
+  expect((await submit({ action: 'sign-up', ...account, application: 'I repair consoles.' }, { Cookie: '' })).status).toBe(202);
+  const signin = { action: 'sign-in', ...account };
+  expect((await submit(signin, { Cookie: '' })).status).toBe(403);
+  const owner = seedSession('owner');
+  const queue = await (await get('?view=moderation', owner)).json();
+  expect(queue.signups).toMatchObject([{ username: account.username }]);
+  const review = { action: 'moderate', kind: 'signup', id: queue.signups[0].id, decision: 'approve', reviewed: true };
+  expect((await submit(review)).status).toBe(403);
+  expect((await submit(review, { Cookie: owner })).status).toBe(200);
+  const active = await submit(signin, { Cookie: '' });
+  expect(active.status).toBe(200);
+  expect((await submit(draft, { Cookie: active.headers.get('Set-Cookie')!.split(';')[0] })).status).toBe(202);
+});
+
+it('requires the private setup code, a new password and a fresh owner authenticator code', async () => {
+  const setup = { action: 'sign-in', username: 'fixmy', password: env.CST_OWNER_TEMP_PASSWORD };
+  expect((await submit(setup, { Cookie: '' })).status).toBe(401);
+  const enrollment = await submit({ ...setup, setupCode: env.CST_OWNER_SETUP_CODE }, { Cookie: '' });
+  expect(enrollment.status).toBe(200);
+  const cookie = enrollment.headers.get('Set-Cookie')!.split(';')[0];
+  expect(enrollment.headers.get('Set-Cookie')).toMatch(/Secure; HttpOnly; SameSite=Strict/);
+  expect((await get('?view=moderation', cookie)).status).toBe(403);
+  const account = await (await get('?view=account', cookie)).json();
+  expect(account).toMatchObject({ role: 'owner', stage: 'enroll' });
+  const code = new TOTP({ secret: Secret.fromBase32(account.setupKey) }).generate();
+  expect((await submit({ action: 'owner-enroll', newPassword: 'short', code }, { Cookie: cookie })).status).toBe(400);
+  const password = 'synthetic owner passphrase';
+  const enrolled = await submit({ action: 'owner-enroll', newPassword: password, code }, { Cookie: cookie });
+  expect(enrolled.status).toBe(200);
+  expect((await get('?view=moderation', enrolled.headers.get('Set-Cookie')!.split(';')[0])).status).toBe(200);
+  expect((await get('?view=moderation', cookie)).status).toBe(403);
+  expect((await submit({ ...setup, setupCode: env.CST_OWNER_SETUP_CODE }, { Cookie: '' })).status).toBe(401);
+  const signin = await submit({ ...setup, password }, { Cookie: '' });
+  expect(await signin.json()).toEqual({ stage: 'verify' });
+  const challenge = signin.headers.get('Set-Cookie')!.split(';')[0];
+  expect((await get('?view=moderation', challenge)).status).toBe(403);
+  expect((await submit({ action: 'owner-verify', code }, { Cookie: challenge })).status).toBe(401);
+});
+
+it('validates anonymous comment tokens and publishes only moderated comment and case text', async () => {
+  const owner = seedSession('owner');
+  const { id: caseId } = await (await post({ action: 'case', title: 'Public fixture', symptoms: 'One beep.' })).json();
+  const { id: draftId } = await (await submit({ action: 'case', title: 'Private draft', symptoms: 'Raw notes' })).json();
+  const source = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/fixture.md';
+  let uses = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options?: RequestInit) => {
+    if (input.startsWith('https://raw.githubusercontent.com/')) return new Response('# Reviewed evidence');
+    const token = (options?.body as URLSearchParams).get('response');
+    return Response.json({ success: token === 'wrong-action' || uses++ === 0,
+      hostname: 'localhost', action: token === 'wrong-action' ? 'different' : 'comment' });
+  }));
+  const comment = { action: 'comment', caseId, name: 'Repair reader', body: 'I observed the same symptom.' };
+  expect((await submit({ ...comment, turnstile: 'wrong-action' }, { Cookie: '' })).status).toBe(403);
+  const pending = await submit({ ...comment, turnstile: 'fixture-token' }, { Cookie: '' });
+  expect(pending.status).toBe(202);
+  expect((await submit({ ...comment, turnstile: 'fixture-token' }, { Cookie: '' })).status).toBe(403);
+  expect(await (await get(`?view=comments&case=${caseId}`)).json()).toMatchObject({ comments: [], sitekey: 'fixture-sitekey' });
+  const { id } = await pending.json();
+  const review = { action: 'moderate', id, kind: 'comment', decision: 'approve', reviewed: true, name: comment.name };
+  expect((await submit({ ...review, body: 'Serial number: CONSOLE123' }, { Cookie: owner })).status).toBe(400);
+  expect((await submit({ ...review, body: comment.body }, { Cookie: owner })).status).toBe(200);
+  expect((await submit({ ...review, body: comment.body }, { Cookie: owner })).status).toBe(409);
+  expect(await (await get(`?view=comments&case=${caseId}`)).json()).toMatchObject({ comments: [{ body: comment.body }] });
+  const publish = { ...review, id: draftId, kind: 'submission', title: 'Reviewed case', notes: 'Verified one beep.', board: 'EDM-044' };
+  expect((await submit({ ...publish, source: source.replace('a'.repeat(40), 'main') }, { Cookie: owner })).status).toBe(400);
+  expect((await submit({ ...publish, source }, { Cookie: owner })).status).toBe(200);
+  expect(await (await get(`?case=${draftId}`)).json()).toMatchObject({
+    case: { title: 'Reviewed case', symptoms: 'Verified one beep.', evidence: source },
+  });
 });

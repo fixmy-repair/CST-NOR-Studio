@@ -10,7 +10,8 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 - The original ErrorManager collections and component registry use reviewed public descriptions, GitHub evidence, and links to matching console cases.
 - Research matches the prototype’s case filters, overview cards, template grid and dialogs. Custom templates are saved in the current browser.
 - The full 20-case archive is available as reviewed public cases with 73 GitHub-cited evidence records.
-- Research cases and repair reports can be submitted without an account and appear after review. Votes on published repairs are immediate.
+- Approved contributor accounts can submit cases and evidence for review. Anyone can upvote published repairs and submit comments using Cloudflare Turnstile.
+- The owner dashboard reviews contributor applications, case submissions, and comments. Owner access requires an authenticator app.
 - The public Research workspace groups its main case tools and reference catalogs, and links each cited case to its GitHub evidence.
 - Compare bench readings across console cases by recorded test-point label. Each reading links to its source and retains its unit and test conditions.
 - Replay evidence includes scoped USB-PDC results for `808CD190` and `808C3A90`, with the controller image and EMC builds listed separately.

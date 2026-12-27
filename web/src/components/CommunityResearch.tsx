@@ -12,6 +12,7 @@ import BenchComparison from './BenchComparison';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
 import type { CaseTemplate } from '../research/case-templates';
 import PublicNewCase from './PublicNewCase';
+import CommunityComments from './CommunityComments';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
 const kinds = Object.keys(recordKinds) as RecordKind[];
@@ -52,7 +53,7 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
 
 const emptyCaseFilters = { code: '', sequence: '', board: '', status: '' };
 
-export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit,
+export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit, canContribute,
   seedQuery = '', onDiagnostic, onSequence, onBoard, template, templates, initialComparison }: {
   section: 'overview' | 'cases' | 'compare';
   caseId: string;
@@ -62,6 +63,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   creating: boolean;
   setCreating: (open: boolean) => void;
   toolkit: ReactNode;
+  canContribute: boolean;
   seedQuery?: string;
   onDiagnostic: (code: string) => void;
   onSequence: (sequence: string) => void;
@@ -207,7 +209,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const relatedFindings = activeSummary && researchCollections.flatMap(collection => collection.findings)
     .filter(item => item.code && activeSummary.codes?.includes(item.code));
   return <>
-    {creating && <PublicNewCase key={template?.id ?? 'new'} template={template} templates={templates} busy={working}
+    {canContribute && creating && <PublicNewCase key={template?.id ?? 'new'} template={template} templates={templates} busy={working}
       error={saveError} onSubmit={event => void save(event, 'case')} onClose={() => { setSaveError(''); setCreating(false); }}/>}
     {saveError && !creating && !draft && <p className="research-alert" role="alert">{saveError}</p>}
     {receipt && <p className="card research-submission-receipt" role="status">
@@ -279,7 +281,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           <h3 className="subhead">Board / component notes</h3><p className="pretext">{current.case.boardNotes || 'Not recorded'}</p>
           <small className="footnote">Recorded {new Date(current.case.createdAt).toLocaleString()}</small>
         </PrototypePanel>
-        <PrototypePanel title="Current diagnosis" action={<button type="button" className="btn primary"
+        <PrototypePanel title="Current diagnosis" action={canContribute && <button type="button" className="btn primary"
           onClick={() => { setSaveError(''); setValidationTarget(null); setDraft('diagnosis'); }}><Plus size={15}/> Update</button>}>
           {latestDiagnosis ? <><strong>{latestDiagnosis.title}</strong><p className="pretext">{latestDiagnosis.notes}</p></>
             : <p className="muted">No diagnosis established. Add observations and hypotheses first.</p>}
@@ -289,14 +291,14 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           </div>
         </PrototypePanel>
       </div>
-      <PrototypePanel title="Add research record">
+      {canContribute && <PrototypePanel title="Add research record">
         <div className="add-grid">{addKinds.map(kind => {
           const Icon = icons[kind];
           return <button key={kind} type="button" aria-pressed={draft === kind}
             onClick={() => { setSaveError(''); setValidationTarget(null); setReadings([]); setDraft(kind); }}><span><Icon size={21}/></span>{recordKinds[kind]}<Plus size={15}/></button>;
         })}</div>
-      </PrototypePanel>
-        {draft && <ResearchDialog key={validationTarget?.id ?? draft} title={`Add ${recordKinds[draft]}`}
+      </PrototypePanel>}
+        {canContribute && draft && <ResearchDialog key={validationTarget?.id ?? draft} title={`Add ${recordKinds[draft]}`}
         busy={working} onClose={() => { setSaveError(''); setDraft(null); }}><form ref={recordForm} className="research-case-form" onSubmit={event => void save(event, 'record')}>
           {draft === 'validation' && validationTarget && <p>Testing {validationTarget.title}
             <input type="hidden" name="repairId" value={validationTarget.id}/>
@@ -354,7 +356,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
             {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
-            {item.kind === 'repair' && <button className="button" type="button" disabled={working}
+            {canContribute && item.kind === 'repair' && <button className="button" type="button" disabled={working}
               onClick={() => { setSaveError(''); setValidationTarget(item); setDraft('validation'); }}>Add validation</button>}
           </div>
           {item.validatesRepair && <p>Tests repair{' '}
@@ -380,6 +382,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         {!current.records.some(item => filter === 'all' || item.kind === filter) && <p>No matching records on this page.</p>}
         <PageControls page={page ?? Math.floor((current.offset ?? 0) / pageSize)} more={current.more} turn={setPage}/>
       </PrototypePanel>
+      <CommunityComments key={current.case.id} caseId={current.case.id}/>
       {activeSummary && <PrototypePanel title="Similar cases">
         <RankedCases base={activeSummary} cases={comparisonCases} choose={id => { location.href = communityComparisonLink(activeSummary.id, id, 'all'); }}/>
       </PrototypePanel>}

@@ -6,19 +6,10 @@ import {
 import { validateMeasurementReadings } from '../research/measurement';
 import { benchRecordLimit, readBenchCase, type StoredBenchRecord } from '../research/bench-comparison';
 
-interface Statement {
-  bind(...values: (string | number | null)[]): Statement;
-  first<T>(): Promise<T | null>;
-  all<T>(): Promise<{ results: T[] }>;
-  run(): Promise<{ meta: { changes: number } }>;
-}
-
-interface CommunitySession { prepare(sql: string): Statement }
-
-export interface CommunityEnvironment {
-  COMMUNITY_DB?: { withSession(constraint: 'first-primary'): CommunitySession };
-  COMMUNITY_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
-}
+import { CommunityError, field, response, type CommunityEnvironment, type CommunitySession } from './http';
+import { accountAction, accountStatus, requireContributor } from './auth';
+import { commentsPage, moderate, moderationQueue, submitComment } from './moderation';
+export type { CommunityEnvironment } from './http';
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
@@ -27,17 +18,6 @@ const maxUartBatchBody = 32_768;
 const pageSize = communityPageSize;
 const boardMatches = "UPPER(REPLACE(REPLACE(TRIM(c.board), ' ', ''), '-', '')) = ?";
 const lastDiagnostic = "FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code <> '' OR r.sequence <> '') ORDER BY r.created_at DESC, r.id DESC LIMIT 1";
-
-class CommunityError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
-}
-
-function response(data: unknown, status = 200, headers?: HeadersInit) {
-  const result = new Headers(headers);
-  result.set('Cache-Control', 'no-store');
-  result.set('X-Content-Type-Options', 'nosniff');
-  return Response.json(data, { status, headers: result });
-}
 
 function voterCookie(request: Request) {
   const voter = request.headers.get('Cookie')?.split(';').map(value => value.trim())
@@ -78,14 +58,6 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
   } finally {
     await reader.cancel().catch(() => {});
   }
-}
-
-function field(data: Record<string, unknown>, key: string, limit: number, required = false) {
-  const value = Object.hasOwn(data, key) ? data[key] : '';
-  if (typeof value !== 'string' || value.length > limit || (required && !value.trim()) || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(value)) {
-    throw new CommunityError(`Check the ${key} field.`);
-  }
-  return value.trim();
 }
 
 function markdownSource(value: string) {
@@ -164,22 +136,22 @@ async function uartSubmissionId(key: string) {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
 }
 
-async function queueUartCase(db: CommunitySession, data: Record<string, unknown>, time: string) {
+async function queueUartCase(db: CommunitySession, data: Record<string, unknown>, time: string, contributor: string) {
   const id = field(data, 'requestId', 36, true);
   if (!communityId.test(id)) throw new CommunityError('Check the UART case submission.');
   const metadata = caseFields(data);
   const records = await Promise.all(uartDiagnostics(data).map(async (record, index) =>
     ({ id: await uartSubmissionId(`new-case/${id}/${index}`), ...record })));
   const payload = JSON.stringify({ ...metadata, uartRecords: records });
-  await db.prepare(`INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)
-    ON CONFLICT(id) DO NOTHING`).bind(id, payload, time).run();
-  const saved = await db.prepare(`SELECT id FROM community_submissions WHERE id=? AND action='case' AND payload=?`)
-    .bind(id, payload).first();
+  await db.prepare(`INSERT INTO community_submissions(id,action,payload,created_at,contributor_id) VALUES (?,'case',?,?,?)
+    ON CONFLICT(id) DO NOTHING`).bind(id, payload, time, contributor).run();
+  const saved = await db.prepare(`SELECT id FROM community_submissions WHERE id=? AND action='case' AND payload=? AND contributor_id=?`)
+    .bind(id, payload, contributor).first();
   if (!saved) throw new CommunityError('This case reference already has a different submission.', 409);
   return response({ id, count: records.length, status: 'pending' }, 202);
 }
 
-async function queueUartBatch(db: CommunitySession, data: Record<string, unknown>, time: string) {
+async function queueUartBatch(db: CommunitySession, data: Record<string, unknown>, time: string, contributor: string) {
   const caseId = field(data, 'caseId', 36, true);
   const requestId = field(data, 'requestId', 36, true);
   if (!communityId.test(caseId) || !communityId.test(requestId)) throw new CommunityError('Check the case and UART batch.');
@@ -195,18 +167,19 @@ async function queueUartBatch(db: CommunitySession, data: Record<string, unknown
   }));
   const entries = JSON.stringify(rows);
   await db.prepare(`
-    INSERT INTO community_submissions(id,action,case_id,payload,created_at)
-    SELECT item.value->>'id','record',c.id,item.value->'payload',?
+    INSERT INTO community_submissions(id,action,case_id,payload,created_at,contributor_id)
+    SELECT item.value->>'id','record',c.id,item.value->'payload',?,?
     FROM community_cases c, json_each(?) item
     WHERE c.id = ? AND c.hidden = 0
       AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id=? AND r.case_id=c.id AND r.hidden=0))
       AND NOT EXISTS (SELECT 1 FROM json_each(?) chosen JOIN community_submissions saved ON saved.id=chosen.value->>'id'
-        WHERE saved.case_id IS NOT c.id OR saved.action <> 'record' OR json(saved.payload) <> json(chosen.value->'payload'))
+        WHERE saved.case_id IS NOT c.id OR saved.action <> 'record' OR saved.contributor_id IS NOT ?
+          OR json(saved.payload) <> json(chosen.value->'payload'))
     ON CONFLICT(id) DO NOTHING
-  `).bind(time, entries, caseId, relationship.relatedId, relationship.relatedId, entries).run();
+  `).bind(time, contributor, entries, caseId, relationship.relatedId, relationship.relatedId, entries, contributor).run();
   const saved = await db.prepare(`SELECT COUNT(*) AS count FROM json_each(?) item
     JOIN community_submissions s ON s.id=item.value->>'id' AND json(s.payload)=json(item.value->'payload')
-    WHERE s.action='record' AND s.case_id=?`).bind(entries, caseId).first<{ count: number }>();
+    WHERE s.action='record' AND s.case_id=? AND s.contributor_id=?`).bind(entries, caseId, contributor).first<{ count: number }>();
   if (saved?.count !== rows.length) throw new CommunityError('The case, related record, or batch is unavailable. Refresh and try again.', 409);
   return response({ id: requestId, count: rows.length, status: 'pending' }, 202);
 }
@@ -491,6 +464,9 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     if (request.method === 'GET') {
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
+      if (searchParams.get('view') === 'account') return response(await accountStatus(request, db, env));
+      if (searchParams.get('view') === 'moderation') return response(await moderationQueue(request, db));
+      if (searchParams.get('view') === 'comments') return response(await commentsPage(request, db, env, searchParams.get('case') ?? '', offset));
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'case-matches') return response(await diagnosticCaseMatches(db, searchParams, offset));
       if (searchParams.get('view') === 'library') return response(await evidenceLibrary(db, searchParams, offset));
@@ -595,22 +571,24 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
 
     const data = await readInput(request);
     const action = field(data, 'action', 16, true);
-    if (action !== 'case' && action !== 'record' && action !== 'uart-batch' && action !== 'uart-case' && action !== 'vote') {
-      throw new CommunityError('Unknown submission.');
-    }
     const client = request.headers.get('CF-Connecting-IP') ?? 'loopback';
     if (!env.COMMUNITY_LIMIT) throw new CommunityError('Submissions are unavailable.', 503);
     if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
       return response({ error: 'Too many submissions. Try again in a minute.' }, 429, { 'Retry-After': '60' });
     }
+    if (['sign-in','sign-up','sign-out','owner-verify','owner-enroll'].includes(action)) return await accountAction(request, db, env, action, data);
+    if (action === 'comment') return await submitComment(request, db, env, data);
+    if (action === 'moderate') return await moderate(request, db, data);
+    if (!['case','record','uart-batch','uart-case','vote'].includes(action)) throw new CommunityError('Unknown submission.');
+    const contributor = action === 'vote' ? '' : (await requireContributor(request, db)).id;
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
-    if (action === 'uart-batch') return await queueUartBatch(db, data, time);
-    if (action === 'uart-case') return await queueUartCase(db, data, time);
+    if (action === 'uart-batch') return await queueUartBatch(db, data, time, contributor);
+    if (action === 'uart-case') return await queueUartCase(db, data, time, contributor);
     if (action === 'case') {
       const payload = caseFields(data);
-      await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)")
-        .bind(id, JSON.stringify(payload), time).run();
+      await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at,contributor_id) VALUES (?,'case',?,?,?)")
+        .bind(id, JSON.stringify(payload), time, contributor).run();
       return response({ id, status: 'pending' }, 202);
     }
     if (action === 'record') {
@@ -636,11 +614,11 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         ...diagnostic, source: markdownSource(field(data, 'source', 640)), relatedId, relation,
         result: outcome, verification, repairId: repair || null, measurements };
       const result = await db.prepare(`
-        INSERT INTO community_submissions(id,action,case_id,payload,created_at)
-        SELECT ?,'record',c.id,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+        INSERT INTO community_submissions(id,action,case_id,payload,created_at,contributor_id)
+        SELECT ?,'record',c.id,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0 AND r.kind='repair'))
-      `).bind(id, JSON.stringify(payload), time,
+      `).bind(id, JSON.stringify(payload), time, contributor,
         caseId, relatedId || null, relatedId || null, repair || null, repair || null).run();
       if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
       return response({ id, status: 'pending' }, 202);
