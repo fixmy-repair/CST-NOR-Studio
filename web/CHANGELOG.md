@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Replay evidence includes scoped USB-PDC results for `808CD190` and `808C3A90`, with the controller image and EMC builds listed separately.
 - Reviewed case publications can include a separate repair validation with its observed result and test conditions linked to the original repair.
 - Open a field’s research definition from the NOR Field explorer. Public definitions have permalinks and link to the matching catalog revision and available GitHub evidence.
 - Workbench releases publish a catalog receipt with the source revision and SHA-256 for the catalog and decoder files used in the build.

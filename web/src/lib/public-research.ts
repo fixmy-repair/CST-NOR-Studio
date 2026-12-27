@@ -6,6 +6,7 @@ import { isNorFieldKey, norFieldKey } from './nor-field-reference';
 import {
   callbacksForCode, callbacksForImage, callbacksForStep, describeCallbacks, firmwareMatches, firmwareName,
   indexedSteps, matchesPublishedCode, publicEmc, type PublicCallback, type PublicEvidenceReference,
+  type PeripheralFirmware,
 } from './public-emc-evidence';
 
 export const publicResearchLabels = {
@@ -30,6 +31,8 @@ export type PublicFinding = {
   source?: string;
   evidence?: PublicEvidenceReference;
   test?: PublicEvidenceReference | null;
+  additionalTests?: PublicEvidenceReference[];
+  peripheralFirmware?: PeripheralFirmware;
   callbacks?: PublicCallback[];
   links?: ResearchLink[];
   fingerprint?: string;
@@ -91,12 +94,14 @@ function firmwareRows(query: string, diagnosticCode: string): PublicFinding[] {
 function replayRows(query: string, diagnosticCode: string): PublicFinding[] {
   const step = codeHex(query.replace(/^psq\s+/, ''));
   return publicEmc.replays.filter(row => diagnosticCode ? row.codes.some(code => matchesPublishedCode(diagnosticCode, code))
-    : row.steps.includes(step) || contains(query, row.id, row.title, row.confidence, ...row.versions)
+    : row.steps.includes(step) || contains(query, row.id, row.title, row.confidence, ...row.versions,
+      row.peripheralFirmware?.name ?? '', row.peripheralFirmware?.version ?? '', row.peripheralFirmware?.sha256 ?? '')
       || row.images.some(image => firmwareMatches(image, query))).map(row => ({
-    id: row.id, title: row.title, context: `${row.confidence} · EMC ${row.versions.join(', ')}`,
+    id: row.id, title: row.title, context: [row.confidence, row.versions.length ? `EMC ${row.versions.join(', ')}` : '',
+      row.peripheralFirmware ? `${row.peripheralFirmware.name} ${row.peripheralFirmware.version}` : ''].filter(Boolean).join(' · '),
     facts: [...row.facts.map(fact => `${fact.label} · ${fact.value}`), ...row.limitations],
     diagnostics: [...new Set(row.codes.map(code => code.code))],
-    evidence: row.source, test: row.test,
+    evidence: row.source, test: row.test, additionalTests: row.additionalTests, peripheralFirmware: row.peripheralFirmware,
     links: [
       ...row.steps.map((sequence): ResearchLink => ({ scope: 'sequence', query: `PSQ ${sequence}`, label: `PSQ ${sequence}` })),
       ...row.images.map(firmwareLink),

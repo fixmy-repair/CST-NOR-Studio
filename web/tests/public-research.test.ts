@@ -96,3 +96,17 @@ it('links a flash response code to its reviewed scope without borrowing steps fo
   expect(other.find(group => group.kind === 'replay')?.rows.map(row => row.id)).toEqual(['dcdcPoll', 'powerFields']);
   expect(other.find(group => group.kind === 'sequence')?.rows).toEqual([]);
 });
+
+it('looks up USB-PDC results under the recorded codes and keeps controller and EMC scope separate', () => {
+  const [status] = findPublicResearch('808CD190', 'replay')[0].rows;
+  expect(status.id).toBe('pdDeviceRegister89');
+  expect(status.peripheralFirmware?.version).toBe('04.000032');
+  expect(status.links?.filter(link => link.scope === 'firmware')).toHaveLength(2);
+  expect(findPublicResearch('808CD090', 'replay')[0].rows).toEqual([]);
+  expect(findPublicResearch('808C3A90', 'replay')[0].rows.map(row => row.id)).toEqual(['pdDeviceTransmit']);
+  const all = findPublicResearch('04.000032', 'replay')[0].rows;
+  const completion = all.find(row => row.id === 'pdDeviceVdm')!;
+  expect(all).toHaveLength(3);
+  expect(completion.context).not.toContain('EMC');
+  expect(completion.links).toEqual([]);
+});

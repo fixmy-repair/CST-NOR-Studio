@@ -1,8 +1,25 @@
 import catalog from '../generated/public-emc-evidence.json';
 
-export const publicEmc = catalog;
-
 export type PublicEvidenceReference = { file: string; sha256: string };
+export type PeripheralFirmware = { name: string; version: string; sha256: string };
+type PublicReplay = {
+  id: string;
+  title: string;
+  confidence: string;
+  source: PublicEvidenceReference;
+  test: PublicEvidenceReference | null;
+  versions: string[];
+  images: number[];
+  steps: string[];
+  codes: CodeMatch[];
+  facts: { label: string; value: string }[];
+  limitations: string[];
+  peripheralFirmware?: PeripheralFirmware;
+  additionalTests?: PublicEvidenceReference[];
+};
+
+const replays: PublicReplay[] = catalog.replays;
+export const publicEmc = { ...catalog, replays };
 export type PublicCallback = {
   firmware: string;
   build: string;

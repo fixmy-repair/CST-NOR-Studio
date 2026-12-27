@@ -259,6 +259,9 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
               })}</ul>
             </details>}
             {row.fingerprint && <p>EMC body SHA-256 <code className="emc-fingerprint">{row.fingerprint}</code></p>}
+            {row.peripheralFirmware && <p>{row.peripheralFirmware.name} image SHA-256 <code className="emc-fingerprint">{row.peripheralFirmware.sha256}</code></p>}
+            {row.peripheralFirmware && <a className="button" href="https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/usb-pdc-replays.md"
+              target="_blank" rel="noopener noreferrer">USB-PDC evidence <ArrowUpRight size={15}/></a>}
             {!!row.callbacks?.length && <div className="table-wrap public-emc-callbacks">
               <table>
                 <caption>Firmware-scoped PSQ callbacks</caption>
@@ -284,6 +287,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
               <summary>Source fingerprints</summary>
               <p>{row.evidence.file} <code className="emc-fingerprint">{row.evidence.sha256}</code></p>
               {row.test && <p>{row.test.file} <code className="emc-fingerprint">{row.test.sha256}</code></p>}
+              {(row.additionalTests ?? []).map(test => <p key={test.file}>{test.file} <code className="emc-fingerprint">{test.sha256}</code></p>)}
             </details>}
             {(!!row.diagnostics?.length || !!row.links?.length) && <div className="button-row">
               {row.diagnostics?.map(code => <button key={code} className="button" type="button" onClick={() => onDiagnostic(code)}>

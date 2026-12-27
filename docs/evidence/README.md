@@ -7,6 +7,7 @@ These notes document the observations behind selected entries in [C.S.T. NOR Stu
 - [808710xx flash controller diagnostic family](808710xx.md)
 - [Flash controller repair reports](flash-controller-repair-outcomes.md)
 - [EMC firmware, power sequencing, and replay evidence](emc-psq.md)
+- [USB-PDC status replay evidence](usb-pdc-replays.md)
 - [NOR Error Manager records and UART correlation](nor-error-manager-records.md)
 - [Board mappings and case evidence](board-mapping-case-evidence.md)
 - [Bench measurements and diagnostic context](bench-measurements.md)
