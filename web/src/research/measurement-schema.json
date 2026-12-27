@@ -1,0 +1,7 @@
+{
+  "maximum": 8,
+  "limits": { "point": 120, "value": 24, "conditions": 300 },
+  "units": ["V", "mV", "A", "mA", "µA", "Ω", "kΩ", "MΩ", "W", "mW", "Hz", "kHz", "MHz", "°C", "s", "ms", "%", "dBm"],
+  "decimalPattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)$",
+  "invalidTextPattern": "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\uD800-\\uDFFF]"
+}

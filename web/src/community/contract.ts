@@ -1,3 +1,5 @@
+import type { MeasurementReading } from '../research/measurement';
+
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 export const communityPageSize = 30;
@@ -17,15 +19,7 @@ export type RepairResult = keyof typeof repairResults;
 
 export type DiagnosticSearch = { code?: string; mask?: string; sequence?: string; board?: string };
 
-export const maxMeasurementReadings = 8;
-export const measurementUnits = ['V', 'mV', 'A', 'mA', 'µA', 'Ω', 'kΩ', 'MΩ', 'W', 'mW', 'Hz', 'kHz', 'MHz', '°C', 's', 'ms', '%', 'dBm'] as const;
-export interface MeasurementReading {
-  point: string;
-  value: string;
-  unit: (typeof measurementUnits)[number];
-  conditions: string;
-  approximate: boolean;
-}
+export { maxMeasurementReadings, measurementUnits, type MeasurementReading } from '../research/measurement';
 
 export function communityCaseLink(caseId: string, recordId?: string) {
   const query = new URLSearchParams({ case: caseId });

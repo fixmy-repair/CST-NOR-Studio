@@ -1,8 +1,9 @@
 import {
-  codeRange, communityId, communityPageSize, comparisonModes, maxMeasurementReadings, measurementUnits, recordedBoard, recordedCode,
+  codeRange, communityId, communityPageSize, comparisonModes, recordedBoard, recordedCode,
   recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
+import { validateMeasurementReadings } from '../research/measurement';
 
 interface Statement {
   bind(...values: (string | number | null)[]): Statement;
@@ -90,22 +91,12 @@ function markdownSource(value: string) {
 }
 
 function measurementReadings(data: Record<string, unknown>, kind: string): MeasurementReading[] {
-  const submitted = data.measurements;
-  if (submitted === undefined) return [];
-  if (kind !== 'measurement' || !Array.isArray(submitted) || submitted.length > maxMeasurementReadings) {
-    throw new CommunityError(`Add up to ${maxMeasurementReadings} readings to a measurement record.`);
+  if (data.measurements === undefined) return [];
+  try {
+    return validateMeasurementReadings(data.measurements, kind === 'measurement');
+  } catch (error) {
+    throw new CommunityError((error as Error).message);
   }
-  return submitted.map((item, index) => {
-    const problem = new CommunityError(`Check the test point, decimal value, and unit for reading ${index + 1}.`);
-    if (!item || typeof item !== 'object' || Array.isArray(item)) throw problem;
-    const row = item as Record<string, unknown>;
-    const point = field(row, 'point', 120, true);
-    const value = field(row, 'value', 24, true);
-    const unit = measurementUnits.find(candidate => candidate === row.unit);
-    if (!unit || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)
-      || (row.approximate !== undefined && typeof row.approximate !== 'boolean')) throw problem;
-    return { point, value, unit, conditions: field(row, 'conditions', 300), approximate: row.approximate === true };
-  });
 }
 
 function diagnosticFilter(params: URLSearchParams) {

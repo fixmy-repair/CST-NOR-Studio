@@ -11,7 +11,7 @@ let allowed: boolean;
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql',
-    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql']) {
+    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql', '0006_reviewed_measurements.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
   }
   allowed = true;
@@ -91,6 +91,24 @@ it('serves published archive links and exposes the archive classification withou
   }));
   expect(detail.records[0]).not.toHaveProperty('publication');
   expect(detail.case).not.toHaveProperty('publication');
+});
+
+it('returns reviewed measurements in both timeline and evidence search', async () => {
+  const caseId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const createdAt = '2026-12-18T00:00:00.000Z';
+  const readings = [{ point: 'Test rail', value: '-0.120', unit: 'V', conditions: 'Cold start', approximate: true }];
+  const cases = [{ id: caseId, title: 'Test case', board: 'EDM-010', model: '', symptoms: 'Synthetic', status: '', createdAt }];
+  const records = [{ id, caseId, kind: 'measurement', title: 'Reviewed reading', classification: 'Archived observation',
+    code: '80810001', sequence: '2039', source: '', notes: '', createdAt, measurements: readings }];
+  const insert = sqlite.prepare('INSERT INTO community_case_publications(digest,payload) VALUES (?,?)');
+  insert.run('f'.repeat(64), JSON.stringify({ cases, records, links: [] }));
+  expect((await (await get('?case=' + caseId)).json()).records).toContainEqual(expect.objectContaining({ id, measurements: readings }));
+  expect((await (await get('?view=measurements&code=80810001&point=rail')).json()).records).toContainEqual(expect.objectContaining({
+    id, measurements: readings, diagnostic: { id, code: '80810001', sequence: '2039', relation: 'recorded' },
+  }));
+  expect(() => insert.run('e'.repeat(64), JSON.stringify({ cases, links: [], records: [{ ...records[0], id: crypto.randomUUID(), kind: 'log' }] })))
+    .toThrow(/CHECK constraint/);
 });
 
 it('shows reviewed corrections across publications and retains the original evidence and code', async () => {

@@ -1,6 +1,6 @@
-import { maxMeasurementReadings, measurementUnits, type MeasurementReading } from '../community/contract';
+import { maxMeasurementReadings, measurementLimits, measurementUnits, type MeasurementReading } from '../research/measurement';
 
-export type MeasurementDraft = Omit<MeasurementReading, 'unit'> & { unit: MeasurementReading['unit'] | '' };
+export type MeasurementDraft = MeasurementReading;
 const newReading: MeasurementDraft = { point: '', value: '', unit: '', conditions: '', approximate: false };
 
 export function MeasurementFields({ readings, onChange }: {
@@ -14,15 +14,15 @@ export function MeasurementFields({ readings, onChange }: {
     {readings.map((reading, index) => <fieldset className="research-measurement-fields" key={index}>
       <legend>Reading {index + 1}</legend>
       <div className="research-form-grid">
-        <label>Test point or quantity <input value={reading.point} required maxLength={120}
+        <label>Test point or quantity <input value={reading.point} required maxLength={measurementLimits.point}
           onChange={event => update(index, { point: event.target.value })}/></label>
-        <label>Value <input value={reading.value} inputMode="decimal" required maxLength={24}
+        <label>Value <input value={reading.value} inputMode="decimal" required maxLength={measurementLimits.value}
           onChange={event => update(index, { value: event.target.value })}/></label>
-        <label>Unit <select value={reading.unit} required onChange={event => update(index, { unit: event.target.value as MeasurementDraft['unit'] })}>
+        <label>Unit <select value={reading.unit} required onChange={event => update(index, { unit: event.target.value })}>
           <option value="" disabled>Choose unit</option>
           {measurementUnits.map(unit => <option key={unit} value={unit}>{unit}</option>)}
         </select></label>
-        <label>Conditions <input value={reading.conditions} maxLength={300}
+        <label>Conditions <input value={reading.conditions} maxLength={measurementLimits.conditions}
           onChange={event => update(index, { conditions: event.target.value })}/></label>
       </div>
       <div className="button-row">
