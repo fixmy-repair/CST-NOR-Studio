@@ -1,4 +1,7 @@
 import type { MeasurementReading } from '../research/measurement';
+import type { RepairResult } from '../research/repair-validation';
+
+export { repairResults, type RepairResult } from '../research/repair-validation';
 
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
@@ -8,14 +11,6 @@ export const recordKinds = {
   hypothesis: 'Hypothesis', repair: 'Repair', validation: 'Validation', diagnosis: 'Diagnosis',
 } as const;
 export type RecordKind = keyof typeof recordKinds;
-export const repairResults = {
-  pending: 'Pending validation',
-  restored: 'Function restored',
-  persisted: 'Fault persisted',
-  partial: 'Partial or intermittent recovery',
-  inconclusive: 'Inconclusive',
-} as const;
-export type RepairResult = keyof typeof repairResults;
 
 export type DiagnosticSearch = { code?: string; mask?: string; sequence?: string; board?: string };
 

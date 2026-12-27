@@ -11,7 +11,7 @@ let allowed: boolean;
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql',
-    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql', '0006_reviewed_measurements.sql']) {
+    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql', '0006_reviewed_measurements.sql', '0007_reviewed_repair_validations.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
   }
   allowed = true;
@@ -336,6 +336,29 @@ it('limits evidence and linked repairs to the recorded board revision', async ()
   const boardOnly = await (await get('?view=repairs&board=EDM-05X')).json();
   expect(boardOnly.records).toEqual([expect.objectContaining({ id: fixtures[4].repairId, diagnostic: null })]);
   expect((await get('?view=evidence&board=EDM')).status).toBe(400);
+});
+
+it('renders a reviewed validation as a separate outcome with the linked repair', async () => {
+  const caseId = '581d6e02-b466-4465-b422-58c65d0d3955';
+  const repair = 'f2fbe2bd-b297-40e0-942d-000000000001';
+  const validation = 'f2fbe2bd-b297-40e0-942d-000000000002';
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const base = { caseId, source: '', classification: 'Archived observation', code: '', sequence: '', createdAt };
+  const document = { version: 1, cases: [{ id: caseId, title: 'Reviewed repair fixture', board: 'EDM-010',
+    symptoms: 'Test fixture', status: 'Testing', model: '', createdAt }], records: [
+    { ...base, id: validation, kind: 'evidence', title: 'Cold-start follow-up', notes: 'Repeat test.',
+      result: 'persisted', verification: 'Three cold starts', validatesRepair: repair },
+    { ...base, id: repair, kind: 'repair', title: 'Original attempt', notes: 'Initially booted.', result: 'restored' },
+  ], links: [{ recordId: validation, targetId: repair, relation: 'related' }] };
+  const publish = sqlite.prepare('INSERT INTO community_case_publications (digest,payload) VALUES (?,?)');
+  expect(() => publish.run('b'.repeat(64), JSON.stringify({ ...document, links: [] }))).toThrow(/reviewed validation needs its repair/);
+  expect(() => publish.run('b'.repeat(64), JSON.stringify({ ...document, records: [document.records[0], { ...document.records[1], kind: 'log' }] })))
+    .toThrow(/visible repair from the same case/);
+  publish.run('a'.repeat(64), JSON.stringify(document));
+  const { records } = await (await get(`?case=${caseId}`)).json();
+  expect(records).toContainEqual(expect.objectContaining({ id: repair, result: 'restored', validations: [{ id: validation, title: 'Cold-start follow-up', result: 'persisted' }] }));
+  expect(records).toContainEqual(expect.objectContaining({ id: validation, kind: 'validation', result: 'persisted',
+    verification: 'Three cold starts', validatesRepair: repair, classification: 'Archived observation' }));
 });
 
 it('preserves measurement values and separates linked and same-case diagnostic context', async () => {

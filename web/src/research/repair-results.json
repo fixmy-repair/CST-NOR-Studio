@@ -1,0 +1,7 @@
+{
+  "pending": "Pending validation",
+  "restored": "Function restored",
+  "persisted": "Fault persisted",
+  "partial": "Partial or intermittent recovery",
+  "inconclusive": "Inconclusive"
+}
