@@ -10,12 +10,12 @@ import { consoleInformation, editionOffset, editionProfileOffset, modelOffset, t
 import { cfiEditionSuffix, cfiFamily, cfiModelGroups } from './cfi-models';
 import { decodeIdentityText, identityEditFields, identityFields, identityProvisioningChecks, normalizeIdentityInput, wirelessAddressTriplet, type IdentityEditField, type IdentityEdits, type NorIdentityField } from './identity-fields';
 import { parseEmcSlot, type EmcFirmwareSlot } from './emc-slb2';
-import { MBR_OFFSETS, NOR_SIZE, SONY_MBR_MAGIC, SONY_ROOT_MAGIC } from './nor-layout';
+import { bankedNvsMappings as banked, directNvsMappings as direct, hasSonyRootMap, MBR_OFFSETS, NOR_SIZE, NVS_SIZE, SONY_MBR_MAGIC,
+  SONY_ROOT_MAGIC } from './nor-layout';
 
 export { thermalZones, type ThermalZone } from './thermal';
 
-export { NOR_SIZE } from './nor-layout';
-export const NVS_SIZE = 0x5f00;
+export { NOR_SIZE, NVS_SIZE } from './nor-layout';
 export type Bank = 'active' | 'inactive' | 'primary' | 'alternate';
 export type State = 'Passed' | 'Warning' | 'Damage';
 export type Check = { Code: string; Category: string; State: State; Summary: string; Details: string; PhysicalOffset?: number; VirtualOffset?: number };
@@ -39,8 +39,6 @@ export type NorComparison = { CurrentSource: string; ComparedSource: string; Cur
 export type ManualRecipe = { sourceSha256: string; boardIdHex: string; physicalOffset: number; expectedHex: string; replacementHex: string; reason: string };
 export type Normalized = { bytes: Uint8Array; sourceLength: number; removedErasedPadding: boolean };
 
-const direct = [[0x0000,0x0a00,0x1c4000],[0x1300,0x1000,0x1c6000],[0x2300,0x0200,0x1c7000],[0x2500,0x0200,0x1c7200],[0x4700,0x0800,0x1ca000],[0x4f00,0x1000,0x1d0000]] as const;
-const banked = [[0x0a00,0x0900,0x1c5000,0x1ce000,0x1cf000],[0x2700,0x2000,0x1c8000,0x1cb000,0x1cd000]] as const;
 const checksumBlocks = [['EMC ID',0x0000,0x0040,0x003e],['EMC HWCTRL',0x0040,0x01c0,0x01fe],['EMC THERMAL',0x0200,0x0700,0x08fe],['EMC HWCTRL2',0x0900,0x00c0,0x09be]] as const;
 const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('').toUpperCase();
 const h = (n: number, width = 6) => '0x' + n.toString(16).padStart(width,'0').toUpperCase();
@@ -245,7 +243,7 @@ async function usbPdcSlot(nor:Uint8Array,offset:number,name:'A'|'B',selected:boo
 function extendedChecks(nor:Uint8Array,nvs:Uint8Array,sourceLength:number,digest:string,checksums:Checksum[],selections:Selection[],board:string,mac:string,stored:number,calculated:number,filters:BluetoothFilter[],errors:ErrorRecord[],checks:Check[]){
   add(checks,'IMG002','Image','Passed','Image size accepted',sourceLength===NOR_SIZE?'Source is exactly 2 MiB.':'Only an all-FF programmer tail was removed.');
   add(checks,'IMG003','Image','Passed','Normalized image fingerprint calculated',`SHA-256 ${digest}`);
-  const rootValid=ascii(nor.subarray(0,0x20))===SONY_ROOT_MAGIC&&u32(nor,0x20)===1&&u32(nor,0x24)===0x10&&u32(nor,0x28)===0x18&&all(nor.subarray(0x3c,0x1000),0);
+  const rootValid=hasSonyRootMap(nor);
   add(checks,'BOOT001','Boot map',rootValid?'Passed':'Damage',rootValid?'Sony root map structure is valid':'Sony root map structure is invalid',`Version ${u32(nor,0x20)}; MBR LBAs ${h(u32(nor,0x24),2)}/${h(u32(nor,0x28),2)}.`,0);
   const words=[u32(nor,0x2c),u32(nor,0x30),u32(nor,0x34),u32(nor,0x38)],known=words.every((word,i)=>word===[1,1,8,1][i]);
   add(checks,'BOOT002','Boot map',known?'Passed':'Warning','Root map Unknown(raw) words',`Stored words ${words.map(word=>h(word,8)).join(', ')}; exact meanings remain unknown.`,0x2c);
@@ -347,7 +345,7 @@ export async function compare(a: Uint8Array, b: Uint8Array, aName: string, bName
   const category=['Per-console identity','Security or pairing','Calibration','Hardware configuration','Lifecycle or diagnostic state','Firmware or boot state','Integrity metadata','Mixed aggregate','Unknown(raw)'];
   const covered=new Uint8Array(NOR_SIZE),modeled:RepairFieldDifference[]=[];
   for(const entry of repairContract.entries){
-    const bankedField=(entry.virtualOffset>=0x0a00&&entry.virtualOffset<0x1300)||(entry.virtualOffset>=0x2700&&entry.virtualOffset<0x4700);
+    const bankedField=banked.some(([start,length])=>entry.virtualOffset>=start&&entry.virtualOffset<start+length);
     for(const [bank,copy] of (bankedField?[['primary','Primary/A'],['alternate','Alternate/B']]:[['active','Direct']]) as [Bank,RepairFieldDifference['Copy']][]){
       let changed=false;const before=new Uint8Array(entry.length),after=new Uint8Array(entry.length);
       for(let i=0;i<entry.length;i++){
