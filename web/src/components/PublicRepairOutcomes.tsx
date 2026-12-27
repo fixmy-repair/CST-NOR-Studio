@@ -4,7 +4,7 @@ import { fetchCommunity } from '../community/client';
 import { codeRange, communityPageSize, recordedCode, recordedSequence, repairResults,
   type CommunityRepairPage, type RepairResult } from '../community/contract';
 import { ERROR_CODES } from '../lib/codes';
-import { lookupCode } from '../lib/code-search';
+import { lookupCodeFamilyMask } from '../lib/code-search';
 
 const confirmedRepairs = ERROR_CODES.flatMap(entry => (entry.confirmedRepairs ?? []).map(repair => ({ ...repair, code: entry.code })));
 
@@ -25,7 +25,7 @@ export default function PublicRepairOutcomes({ initialCode, open, onDiagnostic }
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState('');
   const selectedCode = recordedCode(code);
-  const mask = selectedCode ? lookupCode(selectedCode)?.mask : undefined;
+  const mask = selectedCode ? lookupCodeFamilyMask(selectedCode) : undefined;
   const family = selectedCode && mask && mask !== 'FFFFFFFF' ? codeRange(selectedCode, mask) : null;
 
   useEffect(() => {

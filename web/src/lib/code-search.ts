@@ -1,5 +1,5 @@
 import systemCodes from '../generated/system-error-codes.json';
-import { EMC_ACCESS_CLASSES, EMC_FAMILIES, ERROR_CODES, lookupErrorManagerCode, type CodeEntry } from './codes';
+import { EMC_ACCESS_CLASSES, EMC_FAMILIES, ERROR_CODES, findEmcFamily, lookupErrorManagerCode, type CodeEntry } from './codes';
 
 export const searchableErrorCodes = [...ERROR_CODES, ...EMC_FAMILIES, ...EMC_ACCESS_CLASSES, ...systemCodes as CodeEntry[]]
   .sort((a, b) => a.code.localeCompare(b.code));
@@ -10,6 +10,11 @@ const publicCodes = new Map([...ERROR_CODES, ...systemCodes as CodeEntry[]]
 export function lookupCode(input: string) {
   const code = input.trim().replace(/^0x/i, '').toUpperCase();
   return lookupErrorManagerCode(code) ?? exactCodes.get(code) ?? publicCodes.get(code);
+}
+
+export function lookupCodeFamilyMask(code: string) {
+  const mask = lookupCode(code)?.mask;
+  return mask && mask !== 'FFFFFFFF' ? mask : findEmcFamily(code)?.mask;
 }
 
 export function searchErrorCodes(input: string) {

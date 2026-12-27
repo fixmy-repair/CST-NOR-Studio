@@ -138,12 +138,14 @@ async function repairSearch(db: CommunitySession, params: URLSearchParams, offse
       WHERE r.hidden = 0 AND c.hidden = 0 AND ${conditions.join(' AND ')}
     ), ties AS (
       SELECT id AS repair, id AS trace, 'direct' AS relation, 0 AS priority FROM diagnostics WHERE kind = 'repair'
-      UNION ALL SELECT l.record_id, l.target_id, l.relation, 1 FROM community_archived_links l JOIN diagnostics d ON d.id=l.target_id
-        WHERE l.relation='related'
-      UNION ALL SELECT l.target_id, l.record_id, l.relation, 1 FROM community_archived_links l JOIN diagnostics d ON d.id=l.record_id
-        WHERE l.relation='related'
-      UNION ALL SELECT r.id, d.id, r.relation, 1 FROM community_records r JOIN diagnostics d ON d.id=r.related_id
-      UNION ALL SELECT related_id, id, relation, 1 FROM diagnostics WHERE related_id IS NOT NULL
+      UNION ALL
+      SELECT CASE WHEN l.target_id = d.id THEN l.record_id ELSE l.target_id END, d.id, l.relation, 1
+      FROM diagnostics d JOIN community_archived_links l ON d.id IN (l.record_id, l.target_id)
+      WHERE l.relation = 'related'
+      UNION ALL
+      SELECT CASE WHEN r.related_id = d.id THEN r.id ELSE r.related_id END, d.id, r.relation, 1
+      FROM diagnostics d JOIN community_records r ON (d.id = r.related_id OR d.id = r.id)
+      WHERE r.hidden = 0 AND r.related_id IS NOT NULL
       UNION ALL SELECT validates_repair, id, 'related', 1 FROM diagnostics WHERE validates_repair IS NOT NULL
     ), matches AS (
       SELECT ties.repair, ties.relation, d.id, d.title, d.code, d.sequence,

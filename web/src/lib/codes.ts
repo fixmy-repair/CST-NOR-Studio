@@ -97,7 +97,7 @@ const families = (catalog.families as (CodeEntry & {mask: string})[]).map(entry 
   base: Number.parseInt(entry.code, 16),
 }));
 
-function findEmcFamily(code: string) {
+export function findEmcFamily(code: string) {
   if (!/^[\dA-F]{8}$/.test(code)) return undefined;
   const value = Number.parseInt(code, 16);
   return families.find(({mask, base}) => ((value & mask) >>> 0) === base)?.entry;

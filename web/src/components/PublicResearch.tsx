@@ -6,7 +6,7 @@ import CommunityResearch from './CommunityResearch';
 import PublicCaseEvidence from './PublicCaseEvidence';
 import PublicRepairOutcomes from './PublicRepairOutcomes';
 import { communityId, recordedSequence } from '../community/contract';
-import { lookupCode } from '../lib/code-search';
+import { lookupCodeFamilyMask } from '../lib/code-search';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 
@@ -95,7 +95,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
   const caseCode = researchErrorCode(query);
   const caseStep = caseCode && caseCode === initialCode ? initialSequence
     : section === 'sequence' || /^\s*PSQ\s/i.test(query) ? recordedSequence(query) ?? undefined : undefined;
-  const mask = caseCode ? lookupCode(caseCode)?.mask : undefined;
+  const mask = caseCode ? lookupCodeFamilyMask(caseCode) : undefined;
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
   const activeCase = section === 'cases' && caseId;

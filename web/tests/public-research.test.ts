@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
+import { lookupCodeFamilyMask } from '../src/lib/code-search';
 import { findPublicResearch } from '../src/lib/public-research';
+
+it('keeps family search available when an exact code has its own catalog entry', () => {
+  expect(lookupCodeFamilyMask('80871055')).toBe('FFFFFF00');
+  expect(lookupCodeFamilyMask('80871060')).toBe('FFFFFF00');
+});
 
 it('uses the public registry and links a masked code to its board evidence', () => {
   const results = findPublicResearch('0x80870001', 'all');
