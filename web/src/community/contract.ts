@@ -66,6 +66,7 @@ export interface CommunityCase {
   status: string;
   createdAt: string;
   records: number;
+  evidence?: string | null;
 }
 
 export interface ArchivedEvidenceLink {

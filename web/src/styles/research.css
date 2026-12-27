@@ -73,6 +73,18 @@
 .research-nav-link:hover:not(:disabled), .research-rail-footer :is(a, button):hover { background: #292d44; color: #fff; }
 .research-nav-link[aria-current="page"] { background: #322d4b; color: #fff; }
 .research-nav-link[aria-current="page"] svg { color: #bca8ff; }
+.public-research .research-rail { background: #181b2d; }
+.public-research .research-nav-link[aria-current="page"] { position: relative; background: #342e4b; }
+.public-research .research-nav-link[aria-current="page"]::after {
+  content: ""; position: absolute; inset-block: 10px; inset-inline-end: 7px;
+  width: 4px; border-radius: 4px; background: #ab93ff;
+}
+.public-research .research-brand-icon {
+  background: linear-gradient(135deg, #a783f9, #6d4bd9);
+  box-shadow: 0 8px 18px #8061d948;
+}
+.public-research .research-layout .button.primary { box-shadow: 0 3px 9px #6244ca2b; }
+.research-submission-receipt { border-inline-start: 4px solid #218864 !important; }
 .research-tools { border-top: 1px solid #383b50; padding-top: 6px; margin: 0 !important; }
 .research-tools summary {
   display: flex; align-items: center; justify-content: space-between;

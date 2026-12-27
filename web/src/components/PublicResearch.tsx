@@ -12,6 +12,7 @@ import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 import { fieldCatalogRevision, isNorFieldKey, norFieldEvidence, norFieldResearchUrl } from '../lib/nor-field-reference';
+import { catalogCommitUrl, catalogReceiptPath, readCatalogReceipt } from '../research/catalog-receipt';
 
 declare const __CST_FIELD_CATALOG_SHA256__: string;
 
@@ -26,14 +27,15 @@ const sections = [
   { id: 'compare', label: 'Compare', icon: GitCompare },
   { id: 'diagnostic', label: 'ErrorManager', icon: Terminal },
   { id: 'evidence', label: 'Evidence', icon: Database },
-  { id: 'repairs', label: 'Repairs', icon: Wrench },
   { id: 'board', label: 'Components', icon: CircuitBoard },
   { id: 'templates', label: 'Templates', icon: Layers },
+  { id: 'repairs', label: 'Repairs', icon: Wrench },
   { id: 'field', label: 'NOR and NVS', icon: Cpu },
   { id: 'sequence', label: 'Power sequences', icon: Activity },
   { id: 'firmware', label: 'EMC firmware', icon: Cpu },
   { id: 'replay', label: 'Replay evidence', icon: FlaskConical },
   { id: 'all', label: 'Search all research', icon: Search },
+  { id: 'sources', label: 'Sources and release history', icon: Database },
 ] as const;
 type Section = (typeof sections)[number]['id'];
 type ResearchDiagnosticSearch = DiagnosticSearch & { measurements?: boolean };
@@ -62,8 +64,9 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       return communityId.test(value) ? value : '';
     };
     const category = requested.get('scope');
-    const scope = category && (category === 'all' || category === 'repairs' || category === 'evidence' || Object.hasOwn(publicResearchLabels, category))
-      ? category as PublicResearchScope | 'repairs' | 'evidence' : null;
+    const scope = category && (category === 'all' || category === 'repairs' || category === 'evidence'
+      || category === 'sources' || Object.hasOwn(publicResearchLabels, category))
+      ? category as PublicResearchScope | 'repairs' | 'evidence' | 'sources' : null;
     const query = (requested.get('q') ?? '').trim();
     const code = researchErrorCode(query) ?? undefined;
     const mask = requested.get('mask');
@@ -97,7 +100,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
     (landing.scope === 'evidence' || landing.scope === 'repairs') && !initialCode ? landing.filter : {});
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
-    || section === 'evidence' || section === 'templates' || section === 'repairs' ? null : section;
+    || section === 'evidence' || section === 'templates' || section === 'repairs' || section === 'sources' ? null : section;
   const results = useMemo(() => scope ? findPublicResearch(query, scope).filter(group => group.rows.length) : [], [query, scope]);
   const [fieldCatalogUrl, setFieldCatalogUrl] = useState<string>();
   const hasFieldResults = results.some(group => group.kind === 'field');
@@ -161,12 +164,12 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   const title = section === 'overview' ? 'Research overview' : activeCase ? 'Case details' : sections.find(item => item.id === section)!.label;
 
   return <div className="public-research">
-    <ResearchNavigation sections={sections} current={section} onChange={navigate} tools={tools} back={back} title={title}
+    <ResearchNavigation sections={sections} primarySectionCount={7} current={section} onChange={navigate} tools={tools} back={back} title={title}
       trail={activeCase ? 'Case details' : undefined}
       summary={section === 'overview' ? 'Document repairs, connect evidence, and look up PS5 diagnostics.' : undefined}
-      footer={<a href={evidenceRepository} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
+      footer={<button type="button" onClick={() => navigate('sources')}><Database size={16}/> GitHub evidence</button>}
       action={<button className="button primary" type="button" onClick={() => {
-        if (scope || section === 'templates' || section === 'repairs') navigate('cases');
+        if (section !== 'cases') navigate('cases');
         setTemplate(null);
         setCreating(true);
       }}><Plus size={17}/> New case</button>}>
@@ -200,6 +203,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {section === 'repairs' && <PublicRepairOutcomes key={filterKey} initialCode={diagnosticFilter.code ?? ''}
         initialSequence={diagnosticFilter.sequence} initialBoard={diagnosticFilter.board} initialMask={diagnosticFilter.mask}
         open={openCase} onDiagnostic={onDiagnostic}/>}
+      {section === 'sources' && <PublicSources/>}
       {filteredEvidence && <>
         <button className="button research-fit" type="button" onClick={() => setDiagnosticFilter({})}>Browse all evidence</button>
         <PublicCaseEvidence key={filterKey} {...diagnosticFilter} initialFamily={!!diagnosticFilter.mask}
@@ -302,4 +306,28 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {hasMore && <button className="button research-fit" type="button" onClick={() => setLimit(value => value + pageSize)}>Show more results</button>}
     </ResearchNavigation>
   </div>;
+}
+
+function PublicSources() {
+  const [commit, setCommit] = useState<string | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void readCatalogReceipt(() => fetch(catalogReceiptPath, { cache: 'no-store', signal: controller.signal }))
+      .then(status => {
+        if (controller.signal.aborted) return;
+        const source = status.receipt?.source;
+        setCommit(source?.kind === 'github' ? source.commit : null);
+      });
+    return () => controller.abort();
+  }, []);
+  return <section className="card">
+    <h2>Published research</h2>
+    {commit ? <p>Catalog revision <a href={catalogCommitUrl(commit)} target="_blank" rel="noopener noreferrer"><code>{commit.slice(0, 12)}</code></a></p>
+      : <p role="status">{commit === null ? 'Catalog revision unavailable.' : 'Checking the catalog revision…'}</p>}
+    <div className="button-row">
+      <a className="button" href={evidenceRepository} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>
+      <a className="button" href="https://github.com/fixmy-repair/CST-NOR-Studio/commits/main/docs/evidence" target="_blank"
+        rel="noopener noreferrer">Evidence revision history <ArrowUpRight size={15}/></a>
+    </div>
+  </section>;
 }

@@ -14,7 +14,7 @@ export interface ResearchShellActions {
 }
 
 export default function ResearchNavigation<Section extends string>({ sections, current, onChange, children, footer, disabled,
-  tools, back, action, connection, summary, title, trail }: ResearchShellActions & {
+  tools, back, action, connection, summary, title, trail, primarySectionCount }: ResearchShellActions & {
   sections: readonly { id: Section; label: string; icon: LucideIcon }[];
   current: Section;
   onChange: (section: Section) => void;
@@ -26,18 +26,24 @@ export default function ResearchNavigation<Section extends string>({ sections, c
   disabled?: boolean;
   action?: ReactNode;
   connection?: string;
+  primarySectionCount?: number;
 }) {
+  const primary = sections.slice(0, primarySectionCount ?? sections.length);
+  const more = sections.slice(primary.length);
+  const sectionLink = ({ id, label, icon: Icon }: typeof sections[number]) => <button key={id} type="button" className="research-nav-link"
+    aria-current={id === current ? 'page' : undefined} disabled={disabled && id !== current}
+    onClick={() => onChange(id)}><Icon size={18} aria-hidden="true"/>{label}</button>;
   return <div className="research-layout">
     <aside className="research-rail">
       <div className="research-rail-title">
         <span className="research-brand-icon"><CircuitBoard size={22} aria-hidden="true"/></span>
         <span><strong>C.S.T. NOR Studio</strong><small>PS5 Research</small></span>
       </div>
-      <nav aria-label="Research sections">
-        {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="research-nav-link"
-          aria-current={id === current ? 'page' : undefined} disabled={disabled && id !== current}
-          onClick={() => onChange(id)}><Icon size={18} aria-hidden="true"/>{label}</button>)}
-      </nav>
+      <nav aria-label="Research sections">{primary.map(sectionLink)}</nav>
+      {!!more.length && <details className="research-tools" open={more.some(item => item.id === current) || undefined}>
+        <summary>Reference catalogs <ChevronDown size={16} aria-hidden="true"/></summary>
+        <nav aria-label="Reference catalogs">{more.map(sectionLink)}</nav>
+      </details>}
       {!!tools?.length && <details className="research-tools">
         <summary>NOR tools <ChevronDown size={16} aria-hidden="true"/></summary>
         <nav aria-label="NOR tools">

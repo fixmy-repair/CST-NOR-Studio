@@ -333,7 +333,10 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       const id = searchParams.get('case');
       if (id !== null) {
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
-        const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
+        const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount},
+          (SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
+            ORDER BY source NOT LIKE 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/%', created_at, id LIMIT 1) AS evidence
+          FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
         const focusRecord = searchParams.get('record');
@@ -414,10 +417,12 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
     if (action === 'case') {
-      await db.prepare('INSERT INTO community_cases(id,title,board,model,symptoms,created_at) VALUES (?,?,?,?,?,?)')
-        .bind(id, field(data, 'title', 160, true), field(data, 'board', 48),
-          field(data, 'model', 48), field(data, 'symptoms', 2500, true), time).run();
-      return response({ id }, 201);
+      const payload = { title: field(data, 'title', 160, true), board: field(data, 'board', 48),
+        model: field(data, 'model', 48), symptoms: field(data, 'symptoms', 2500, true),
+        source: markdownSource(field(data, 'source', 640)) };
+      await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)")
+        .bind(id, JSON.stringify(payload), time).run();
+      return response({ id, status: 'pending' }, 202);
     }
     if (action === 'record') {
       const caseId = field(data, 'caseId', 36, true);
@@ -441,19 +446,19 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (relatedId ? !communityId.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
         throw new CommunityError('Check the evidence relationship.');
       }
-      const readings = measurementReadings(data, kind);
+      const measurements = measurementReadings(data, kind);
+      const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length),
+        code, sequence, source: markdownSource(field(data, 'source', 640)), relatedId: relatedId || null, relation,
+        result: outcome, verification, repairId: repair || null, measurements };
       const result = await db.prepare(`
-        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,sequence,
-          repair_result,verification,validates_repair,measurements)
-        SELECT ?,c.id,?,?,?,?,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+        INSERT INTO community_submissions(id,action,case_id,payload,created_at)
+        SELECT ?,'record',c.id,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0 AND r.kind='repair'))
-      `).bind(id, isValidation ? 'evidence' : kind, field(data, 'title', 160, true), field(data, 'notes', 3500, !readings.length), code,
-        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, sequence, outcome, verification, repair || null,
-        JSON.stringify(readings),
+      `).bind(id, JSON.stringify(payload), time,
         caseId, relatedId || null, relatedId || null, repair || null, repair || null).run();
       if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
-      return response({ id }, 201);
+      return response({ id, status: 'pending' }, 202);
     }
 
     const recordId = field(data, 'recordId', 36, true);

@@ -1,0 +1,7 @@
+{
+  "name": "cst-nor-studio-research",
+  "main": "./src/research-redirect.ts",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false
+}

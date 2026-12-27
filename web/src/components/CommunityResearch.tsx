@@ -66,6 +66,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [receipt, setReceipt] = useState('');
   const selected = section === 'cases' ? caseId : '';
   const term = section === 'overview' ? '' : submittedQuery;
   const lookupQuery = selected ? new URLSearchParams({ case: selected })
@@ -101,21 +102,13 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
     if (!values.relatedId) values.relation = '';
     setWorking(true);
     setSaveError('');
+    setReceipt('');
     try {
       const measurements = action === 'record' && draft === 'measurement' ? readings : undefined;
-      const result = await request<{ id: string }>('', { ...values, action, caseId: selected, kind: draft, measurements });
-      if (action === 'case') {
-        setCreating(false);
-        select(result.id);
-      } else if (draft === 'validation') {
-        select(selected, result.id);
-        setRefresh(value => value + 1);
-      } else {
-        setDraft(null);
-        setFilter('all');
-        setPage(0);
-        setRefresh(value => value + 1);
-      }
+      const result = await request<{ id: string; status: 'pending' }>('', { ...values, action, caseId: selected, kind: draft, measurements });
+      if (action === 'case') setCreating(false);
+      else setDraft(null);
+      setReceipt(result.id);
     } catch (error) { setSaveError(message(error)); }
     finally { setWorking(false); }
   }
@@ -150,21 +143,23 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   return <>
     {creating && <section className="card"><h2>New console case</h2>
       <form className="research-case-form" key={template?.id} onSubmit={event => void save(event, 'case')}>
-        <p>Your submission appears publicly. Include console symptoms and test results. Leave out serial numbers, MAC addresses, and customer details.</p>
+        <p>Cases appear after review. Leave out serial numbers, MAC addresses, and customer details.</p>
         <label>Case title <input name="title" required maxLength={160}/></label>
         <div className="research-form-grid">
           <label>Board revision <input name="board" placeholder="EDM-044" maxLength={48}/></label>
           <label>Console model <input name="model" placeholder="CFI-2015" maxLength={48}/></label>
         </div>
         <label>Symptoms and reproduction <textarea name="symptoms" rows={4} required maxLength={2500} defaultValue={template?.symptoms}/></label>
+        <label>GitHub Markdown evidence <input name="source" type="url" maxLength={640} placeholder="Optional GitHub Markdown link"/></label>
         {template?.boardNotes && <p>{template.boardNotes}</p>}
         <div className="button-row">
-          <button className="button primary" disabled={working} type="submit">Publish case</button>
+          <button className="button primary" disabled={working} type="submit">Submit for review</button>
           <button className="button" disabled={working} type="button" onClick={() => setCreating(false)}>Cancel</button>
         </div>
       </form>
     </section>}
     {saveError && <p className="research-alert" role="alert">{saveError}</p>}
+    {receipt && <p className="card research-submission-receipt" role="status">Submitted for review. Reference <code>{receipt}</code></p>}
     {error && <p className="research-alert" role="alert">{error} <button className="text-button" type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {loading && <p className="muted" role="status">Loading community cases…</p>}
     {section === 'overview' && <>
@@ -201,6 +196,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           <h3>Symptoms</h3><p className="community-notes">{current.case.symptoms}</p>
           <div className="button-row">
             <a className="button" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
+            {current.case.evidence && <a className="button" href={current.case.evidence} target="_blank" rel="noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             {current.case.board && <button className="button" type="button" onClick={() => onBoard(current.case.board)}>Look up board mappings</button>}
           </div>
         </section>
@@ -242,7 +238,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
               <label>Relationship <select name="relation"><option value="supports">Supports</option><option value="contradicts">Contradicts</option></select></label></>}
           </div>
           <div className="button-row">
-            <button className="button primary" type="submit" disabled={working}>Publish record</button>
+            <button className="button primary" type="submit" disabled={working}>Submit for review</button>
             <button className="button" type="button" disabled={working} onClick={() => setDraft(null)}>Cancel</button>
           </div>
         </form>}

@@ -1,11 +1,13 @@
 # Changelog
 
-All notable changes to the C.S.T. NOR Studio web app are recorded here. This follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Dates for the preview milestones below are reconstructed from available files and conversation records; exact dates for individual features are not established.
+All notable changes to the C.S.T. NOR Studio web app are recorded here. This follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
 ### Changed
 
+- Research cases and repair reports can be submitted without an account and appear after review. Votes on published repairs are immediate.
+- The public Research workspace groups its main case tools and reference catalogs, and links each cited case to its GitHub evidence.
 - Compare bench readings across console cases by recorded test-point label. Each reading links to its source and retains its unit and test conditions.
 - Replay evidence includes scoped USB-PDC results for `808CD190` and `808C3A90`, with the controller image and EMC builds listed separately.
 - Reviewed case publications can include a separate repair validation with its observed result and test conditions linked to the original repair.

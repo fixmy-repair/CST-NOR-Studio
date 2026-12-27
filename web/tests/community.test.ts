@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { communityRequest, type CommunityEnvironment } from '../src/community/worker';
@@ -10,9 +10,9 @@ let allowed: boolean;
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql',
-    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql', '0006_reviewed_measurements.sql', '0007_reviewed_repair_validations.sql']) {
-    sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
+  const migrations = new URL('../migrations/community/', import.meta.url);
+  for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
   allowed = true;
   env = {
@@ -31,25 +31,74 @@ beforeEach(() => {
 });
 afterEach(() => sqlite.close());
 
-const post = (data: Record<string, unknown>, headers?: Record<string, string>) => communityRequest(new Request(url, {
+const submit = (data: Record<string, unknown>, headers?: Record<string, string>) => communityRequest(new Request(url, {
   method: 'POST',
   headers: { Origin: 'http://localhost', 'Content-Type': 'application/json', ...headers },
   body: JSON.stringify(data),
 }), env);
 const get = (query: string, cookie = '') => communityRequest(new Request(url + query, { headers: { Cookie: cookie } }), env);
 
+// Seed the already-public fixtures used to exercise search, comparison, and votes.
+async function post(data: Record<string, unknown>, headers?: Record<string, string>) {
+  const result = await submit(data, headers);
+  if (result.status !== 202) return result;
+  const { id } = await result.clone().json();
+  const row = sqlite.prepare('SELECT case_id,payload,created_at FROM community_submissions WHERE id=?').get(id)!;
+  const props = JSON.parse(String(row.payload));
+  if (data.action === 'case') {
+    sqlite.prepare('INSERT INTO community_cases(id,title,board,model,symptoms,created_at) VALUES (?,?,?,?,?,?)')
+      .run(id, props.title, props.board, props.model, props.symptoms, row.created_at);
+  } else {
+    sqlite.prepare(`INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,
+      sequence,repair_result,verification,validates_repair,measurements) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, row.case_id, props.kind === 'validation' ? 'evidence' : props.kind, props.title, props.notes, props.code,
+        props.source, props.relatedId, props.relation, row.created_at, props.sequence, props.result, props.verification,
+        props.repairId, JSON.stringify(props.measurements));
+  }
+  return result;
+}
+
+it('keeps anonymous reports pending and releases only the reviewed text and cited evidence', async () => {
+  const draft = await submit({ action: 'case', title: 'Pending private draft', symptoms: 'Unreviewed text' });
+  expect(draft.status).toBe(202);
+  const { id } = await draft.json();
+  expect((await get(`?case=${id}`)).status).toBe(404);
+  expect((await (await get('?q=Pending')).json()).counts.cases).toBe(0);
+  const evidence = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/reviewed-example.md';
+  const date = '2026-12-26T00:00:00.000Z';
+  const record = { id: crypto.randomUUID(), caseId: id, kind: 'evidence', title: 'Reviewed evidence',
+    notes: 'Anonymized observations', source: evidence, code: '', sequence: '', classification: 'Community reported', createdAt: date };
+  const reviewed = { cases: [{ id, title: 'Reviewed case', board: 'EDM-010', model: '', symptoms: 'One beep', status: 'Open', createdAt: date }],
+    records: [record], links: [] };
+  const decide = sqlite.prepare(`INSERT INTO community_submission_decisions(submission_id,decision,publication,payload)
+    VALUES (?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`);
+  expect(() => decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify({ ...reviewed, cases: [] }))).toThrow();
+  expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(1);
+  expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(0);
+  expect(await (await get(`?case=${id}`)).json()).toMatchObject({
+    case: { title: 'Reviewed case', evidence, records: 1 }, records: [{ id: record.id, source: evidence }],
+  });
+  const pendingRepair = await submit({ action: 'record', caseId: id, kind: 'repair', title: 'Pending repair', notes: 'Original report' });
+  expect(pendingRepair.status).toBe(202);
+  const repairId = (await pendingRepair.json()).id;
+  expect((await get(`?case=${id}&record=${repairId}`)).status).toBe(404);
+  expect((await submit({ action: 'vote', recordId: repairId, voted: true })).status).toBe(404);
+  decide.run(repairId, 'reject', null, null);
+  expect((await (await get('?view=repairs')).json()).records).toEqual([]);
+});
+
 it('accepts account-free public cases, links Markdown evidence, and counts a repair vote once per browser', async () => {
   const submission = await post({ action: 'case', title: 'Shutdown', board: 'EDM-044', symptoms: 'Powers off after two seconds.' });
-  expect(submission.status).toBe(201);
+  expect(submission.status).toBe(202);
   const { id: caseId } = await submission.json();
   const markdown = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/808710xx.md';
   const evidence = await post({ action: 'record', caseId, kind: 'evidence', title: 'Captured diagnostic', notes: 'Logged again on cold start.',
     code: '0x80871055', sequence: '0x204a', source: markdown });
-  expect(evidence.status).toBe(201);
+  expect(evidence.status).toBe(202);
   const { id: relatedId } = await evidence.json();
   const repair = await post({ action: 'record', caseId, kind: 'repair', title: 'Verified test fixture', notes: 'Passed three cold starts.',
     relatedId, relation: 'supports' });
-  expect(repair.status).toBe(201);
+  expect(repair.status).toBe(202);
   const { id: recordId } = await repair.json();
 
   const upvote = await post({ action: 'vote', recordId, voted: true });
@@ -189,7 +238,7 @@ it('finds exact, family and same-record PSQ evidence without mixing separate obs
   const { id: hidden } = await (await post({ action: 'case', title: 'Hidden case', symptoms: 'Fixture' })).json();
   async function record(caseId: string, code: string, sequence: string) {
     const response = await post({ action: 'record', caseId, code, sequence, kind: 'log', title: 'Diagnostic observation', notes: 'Fixture' });
-    expect(response.status).toBe(201);
+    expect(response.status).toBe(202);
     return (await response.json()).id;
   }
   const pair = await record(left, '80871055', '204A');
@@ -314,7 +363,7 @@ it('discovers repair outcomes through same-case evidence and preserves later val
   const { id: diagnostic } = await (await post({ ...base, kind: 'log', code: '80871055', sequence: '204A' })).json();
   const repairResponse = await post({ ...base, kind: 'repair', result: 'restored', verification: 'Three cold starts',
     relatedId: diagnostic, relation: 'supports' });
-  expect(repairResponse.status).toBe(201);
+  expect(repairResponse.status).toBe(202);
   const { id: repair } = await repairResponse.json();
 
   const matches = (await (await get('?view=repairs&code=80871055&sequence=204A')).json()).records;
@@ -330,7 +379,7 @@ it('discovers repair outcomes through same-case evidence and preserves later val
   const validation = { ...base, kind: 'validation', repairId: repair, result: 'persisted', verification: 'Repeated cold-start trial' };
   expect((await post({ ...validation, caseId: right })).status).toBe(404);
   const submitted = await post({ ...validation, classification: 'Bench verified' });
-  expect(submitted.status).toBe(201);
+  expect(submitted.status).toBe(202);
   const { id: validationId } = await submitted.json();
   const records = (await (await get('?case=' + left)).json()).records;
   expect(records).toContainEqual(expect.objectContaining({
@@ -349,10 +398,10 @@ it('limits evidence and linked repairs to the recorded board revision', async ()
     const { id: caseId } = await (await post({ action: 'case', title: 'Board fixture', board, symptoms: 'Fixture test.' })).json();
     const fields = { action: 'record', caseId, title: 'Evidence fixture', notes: 'Synthetic observation.' };
     const diagnostic = await post({ ...fields, kind: 'log', code: '808B002A', sequence: '204A' });
-    expect(diagnostic.status).toBe(201);
+    expect(diagnostic.status).toBe(202);
     const { id: evidenceId } = await diagnostic.json();
     const repair = await post({ ...fields, kind: 'repair', result: 'restored', relatedId: evidenceId, relation: 'supports' });
-    expect(repair.status).toBe(201);
+    expect(repair.status).toBe(202);
     fixtures.push({ evidenceId, repairId: (await repair.json()).id });
   }
   const exact = await (await get('?view=evidence&board=EDM-010&code=808B0000&mask=FFFF0000&sequence=204A')).json();
@@ -396,7 +445,7 @@ it('preserves measurement values and separates linked and same-case diagnostic c
   const measurements = [{ point: 'Test point fixture', value: '-0.120', unit: 'V', conditions: 'Cold fixture', approximate: true },
     { point: 'Standby current', value: '238', unit: 'mA', conditions: 'Initialization', approximate: false }];
   const linked = await post({ ...common, kind: 'measurement', relatedId: diagnostic, relation: 'supports', measurements });
-  expect(linked.status).toBe(201);
+  expect(linked.status).toBe(202);
   const { id } = await linked.json();
   const { id: separate } = await (await post({ ...common, kind: 'measurement', notes: 'Historical note only' })).json();
   const { id: recorded } = await (await post({ ...common, kind: 'measurement', code: '80810001', sequence: '2039', measurements })).json();
