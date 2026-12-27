@@ -8,17 +8,19 @@ import { lookupCodeFamilyMask } from '../lib/code-search';
 
 const confirmedRepairs = ERROR_CODES.flatMap(entry => (entry.confirmedRepairs ?? []).map(repair => ({ ...repair, code: entry.code })));
 
-export default function PublicRepairOutcomes({ initialCode, open, onDiagnostic }: {
+export default function PublicRepairOutcomes({ initialCode, initialSequence, open, onDiagnostic }: {
   initialCode: string;
+  initialSequence?: string;
   open: (caseId: string, recordId: string) => void;
   onDiagnostic: (code: string) => void;
 }) {
   const accepted = recordedCode(initialCode) ?? '';
+  const acceptedSequence = recordedSequence(initialSequence ?? null) ?? '';
   const [code, setCode] = useState(accepted);
-  const [sequence, setSequence] = useState('');
+  const [sequence, setSequence] = useState(acceptedSequence);
   const [includeFamily, setIncludeFamily] = useState(false);
   const [result, setResult] = useState<RepairResult | ''>('');
-  const [query, setQuery] = useState(() => ({ code: accepted, sequence: '', mask: '', result: '' }));
+  const [query, setQuery] = useState(() => ({ code: accepted, sequence: acceptedSequence, mask: '', result: '' }));
   const [offset, setOffset] = useState(0);
   const [response, setResponse] = useState<CommunityRepairPage | null>(null);
   const [loading, setLoading] = useState(true);

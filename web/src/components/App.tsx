@@ -11,6 +11,7 @@ import { CompanionClient } from '../lib/companionClient';
 import { openCompanionUrl, usesSafariExtension } from '../lib/safariCompanion';
 import { InstallApp } from './InstallApp';
 import { ErrorManagerPanel, type ErrorManagerBank } from './ErrorManagerPanel';
+import type { NorResearchLocation } from '../lib/public-research';
 import { WirelessAddressRepair } from './WirelessAddressRepair';
 import { HdmiConverter } from './HdmiConverter';
 import type { Chip } from '../lib/ch341a';
@@ -82,7 +83,7 @@ export default function App(){
   const [workspace,setWorkspace]=useState<Workspace>(() => hostedResearch || (typeof location !== 'undefined' && location.hash === '#research') ? 'Research' : 'NOR Editor');
   const [researchAccessKey,setResearchAccessKey]=useState('');
   const [researchCapture,setResearchCapture]=useState<DiagnosticDraft | null>(null);
-  const [researchLookup,setResearchLookup]=useState<{code: string; origin: ResearchOrigin; sequence?: string} | null>(null);
+  const [researchLookup,setResearchLookup]=useState<{code: string; origin: ResearchOrigin; sequence?: string; nor?: NorResearchLocation} | null>(null);
   const [tab,setTab]=useState<NorTab>('Overview');
   const [report,setReport]=useState<NorReport|null>(null);
   const [comparison,setComparison]=useState<NorComparison|null>(null);
@@ -289,8 +290,8 @@ export default function App(){
     });
   }
 
-  function openResearch(code: string, origin: ResearchOrigin, sequence?: string) {
-    setResearchLookup({code, origin, sequence});
+  function openResearch(code: string, origin: ResearchOrigin, sequence?: string, nor?: NorResearchLocation) {
+    setResearchLookup({code, origin, sequence, nor});
     setWorkspace('Research');
   }
 
@@ -385,7 +386,9 @@ export default function App(){
         {tab==='USB-PDC'&&<section className="card"><div className="card-head"><h2><Usb size={18}/> USB-PDC firmware slots</h2></div><div className="slot-grid">{report.UsbPdcSlots.map(s=><div className="slot" key={s.Slot}><small>SLOT {s.Slot} {s.Selected&&'· SELECTED'}</small><strong>{s.State}</strong><span>NOR {hex(s.PhysicalOffset)} · {s.ControllerVendor||'Unknown controller'}</span><span>{s.ImageSize===null?'No validated image':`Image ${hex(s.ImageSize,4)} · boot ${hex(s.BootVersion!,2)} · main ${hex(s.MainVersion!,6)}`}</span>{(s.State==='Valid'&&s.NativeImageValid===null)&&<span>{s.Diagnostic}</span>}</div>)}</div><TabWarnings checks={report.ValidationChecks} categories={['USB-PDC']} details/></section>}
         {tab==='Saved logs'&&<section className="card"><div className="card-head"><h2><Activity size={18}/> EMC saved logs</h2><span className="badge neutral">Physical A/B</span></div><div className="table-wrap"><table><thead><tr><th>Bank</th><th>Category</th><th>Offset</th><th>Version</th><th>Width</th><th>Payload</th><th>Readback</th></tr></thead><tbody>{report.SavedLogHeaders.map(s=><tr key={s.Bank+'-'+s.CategoryId}><td>{s.Bank}</td><td>{s.CategoryId}</td><td><code>{hex(s.PhysicalOffset)}</code></td><td>{s.FormatVersionRaw}</td><td><code>{hex(s.EntryWidthRaw,2)}</code></td><td><code>{hex(s.DeclaredPayloadLength,4)}</code></td><td>{s.ReadbackModeRaw===1?'Copy':'Other'}</td></tr>)}</tbody></table></div><h3>Category 5 raw rings</h3>{report.SavedLogCategory5Rings.map(r=><div key={r.Bank}><p className="notice">{r.Bank} · version {r.FormatVersion} · {r.PopulatedSlots.length}/{r.SlotCount} populated · append gate {hex(r.AppendGateRaw,2)} · next-write cursor {r.NextWriteIndexRaw}</p><div className="table-wrap"><table><thead><tr><th>Slot</th><th>Physical</th><th>Raw</th><th>Error value</th><th>Clock</th></tr></thead><tbody>{r.PopulatedSlots.map(s=><tr key={s.Index}><td>{s.Index}</td><td><code>{hex(s.PhysicalOffset)}</code></td><td><code className="raw-cell">{rawPreview(s.RawHex)}</code></td><td>{s.ErrorValueRaw===undefined?'Unknown(raw)':<code>{hex(s.ErrorValueRaw,8)}</code>}</td><td>{s.ClockRaw===undefined?'Unknown(raw)':<code>{hex(s.ClockRaw,8)}</code>}</td></tr>)}</tbody></table></div></div>)}{!report.SavedLogCategory5Rings.length&&<p className="quiet">No recognized category 5 rings.</p>}</section>}
         {tab==='Error manager'&&<ErrorManagerPanel scanConfig={report} comparison={report.ErrorManagerRingComparison} identity={report.Identity} savedCommands={report.SavedFcCommands} bank={errorBank} onBankChange={setErrorBank} headingRef={errorManagerHeading}
-          onLookup={(code,sequence)=>openResearch(code,'NOR Editor',sequence)}
+          onLookup={(code,sequence,record)=>openResearch(code,'NOR Editor',sequence,{
+            slot:record.Index, virtualOffset:record.VirtualOffset, bank:errorBank,
+          })}
           onCapture={loadCaptureDrafts && !busy ? record => reviewCapture(builders => builders.norErrorDraft(record, errorBank, report.NormalizedSha256)) : undefined}
           records={errorBank==='Primary/A'?report.ErrorManagerPrimaryRecords:report.ErrorManagerAlternateRecords}/>}
         {tab==='Compare'&&<section className="card"><div className="card-head"><h2><FileDiff size={18}/> Compare two NOR images</h2><label className="button file-button">Choose comparison NOR<input type="file" accept=".bin,.rom,.dump,application/octet-stream" onChange={compareFile}/></label></div>{comparison?<><div className="stats-grid compact"><Stat label="DIFFERING BYTES" value={comparison.DifferingByteCount.toLocaleString()}/><Stat label="DIFFERING RUNS" value={comparison.DifferingRunCount.toLocaleString()}/><Stat label="MODELED FIELD DIFFS" value={comparison.ModeledDifferences.length.toLocaleString()}/><Stat label="UNCLASSIFIED BYTES" value={comparison.UnclassifiedPhysicalByteCount.toLocaleString()}/></div>{comparison.IsIdentical&&<p className="quiet">The images are identical.</p>}<h3>Modeled field differences</h3><div className="table-wrap"><table><thead><tr><th>NVS</th><th>Field / copy</th><th>Category</th><th>Action</th><th>Current</th><th>Compared</th></tr></thead><tbody>{comparison.ModeledDifferences.slice(0,80).map((f,index)=><tr key={f.Name+f.Copy+index}><td><code>{hex(f.VirtualOffset,4)}</code></td><td>{f.Name} · {f.Copy}</td><td>{f.Category}</td><td>{f.Disposition}</td><td><code className="raw-cell">{rawPreview(f.BeforeHex)}</code></td><td><code className="raw-cell">{rawPreview(f.AfterHex)}</code></td></tr>)}</tbody></table></div><h3>Physical difference runs</h3><div className="table-wrap"><table><thead><tr><th>Physical offset</th><th>Length</th><th>Current</th><th>Compared</th></tr></thead><tbody>{comparison.Runs.slice(0,100).map(r=><tr key={r.PhysicalOffset}><td><code>{hex(r.PhysicalOffset)}</code></td><td>{r.Length}</td><td><code className="raw-cell">{r.BeforeHex}</code></td><td><code className="raw-cell">{r.AfterHex}</code></td></tr>)}</tbody></table></div></>:<p className="quiet">Choose a second NOR to compare.</p>}</section>}
@@ -525,7 +528,7 @@ export default function App(){
           setAccessKey={setResearchAccessKey} hosted={hostedResearch} onOpenNor={file=>void task(()=>openFile(file))}/>
       </Suspense>}
       {workspace==='Research'&&PublicResearch&&<Suspense fallback={openingResearch}>
-        <PublicResearch {...researchProps} initialCode={researchLookup?.code ?? ''} initialSequence={researchLookup?.sequence}
+        <PublicResearch {...researchProps} initialCode={researchLookup?.code ?? ''} initialSequence={researchLookup?.sequence} nor={researchLookup?.nor}
           onDiagnostic={code=>{setCodeQuery(code);setWorkspace('Error Codes');}}/>
       </Suspense>}
       {workspace==='Hardware Guide'&&<div className="guide-grid">{[['NOR / CH341A',Cable,'Read twice, compare, and keep the original before a write. Verify chip voltage with a meter.'],['HDMI transmitter',Monitor,'Conversions can change a matching stored VERDE profile to FLAVA3 while preserving the USB-C controller profile.'],['Wireless',Radio,'WLAN MAC, Bluetooth addresses, DPD calibration, and bond records are separate data.'],['GDDR6',Bluetooth,'Memory-rail controls and G6AREA are not established as a vendor swap recipe.'],['Onboard NAND / SSD',HardDrive,'Physical NANDs, logical groups, controller firmware, and binding remain separate research problems.']].map(([title,Icon,body])=>{const Component=Icon as typeof Cable;return <section className="card guide-card" key={title as string}><Component size={24}/><h2>{title as string}</h2><p>{body as string}</p></section>;})}</div>}

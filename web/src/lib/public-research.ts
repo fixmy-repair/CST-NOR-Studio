@@ -18,6 +18,7 @@ export const publicResearchLabels = {
 
 export type PublicResearchKind = keyof typeof publicResearchLabels;
 export type PublicResearchScope = 'all' | PublicResearchKind;
+export type NorResearchLocation = { slot: number; virtualOffset: number; bank: string };
 type ResearchLink = { scope: 'sequence' | 'firmware' | 'replay'; query: string; label: string };
 export type PublicFinding = {
   id: string;
@@ -38,6 +39,13 @@ const codeValue = (input: string) => Number.parseInt(codeHex(input), 16);
 const contains = (query: string, ...facts: string[]) => facts.some(fact => fact.toLowerCase().includes(query));
 const labels = new Map(Object.entries(psqSteps).map(([step, title]) => [Number(step).toString(16).toUpperCase().padStart(4, '0'), title]));
 const sequenceSteps = [...new Set([...labels.keys(), ...indexedSteps])].sort();
+
+export function norRecordFieldQuery({ slot, virtualOffset }: NorResearchLocation) {
+  const prefix = `errorManagerSlot${String(slot).padStart(2, '0')}`;
+  const anchor = fields.find(field => field.field_name === `${prefix}EventCode`);
+  return anchor && codeValue(anchor.virtual_offset) === virtualOffset ? prefix : undefined;
+}
+
 const firmwareLink = (image: number): ResearchLink => ({
   scope: 'firmware', query: publicEmc.firmware[image].sha256, label: firmwareName(image),
 });

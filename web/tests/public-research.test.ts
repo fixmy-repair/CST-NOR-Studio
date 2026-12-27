@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { lookupCodeFamilyMask } from '../src/lib/code-search';
-import { findPublicResearch } from '../src/lib/public-research';
+import { findPublicResearch, norRecordFieldQuery } from '../src/lib/public-research';
 
 it('keeps family search available when an exact code has its own catalog entry', () => {
   expect(lookupCodeFamilyMask('80871055')).toBe('FFFFFF00');
@@ -21,6 +21,16 @@ it('searches public NOR definitions and PSQ steps without a console image', () =
   expect(fields.rows.some(row => row.title === 'errorManagerSlot01EventCode')).toBe(true);
   const [sequences] = findPublicResearch('204A', 'sequence');
   expect(sequences.rows.some(row => row.context === 'PSQ step 0x204A')).toBe(true);
+});
+
+it('links a NOR record to the catalog fields for that exact slot', () => {
+  const location = { slot: 1, virtualOffset: 0x0B20, bank: 'Alternate/B' };
+  const query = norRecordFieldQuery(location);
+  expect(query).toBe('errorManagerSlot01');
+  const [fields] = findPublicResearch(query!, 'field');
+  expect(fields.rows.map(row => row.title)).toContain('errorManagerSlot01PowerSequenceStepIdRaw');
+  expect(fields.rows.every(row => row.title.startsWith(query!))).toBe(true);
+  expect(norRecordFieldQuery({ ...location, virtualOffset: 0x0B40 })).toBeUndefined();
 });
 
 it('does not generalize a board mapping to another revision', () => {

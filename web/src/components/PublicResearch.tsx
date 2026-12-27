@@ -1,18 +1,20 @@
 import { useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
-import { findPublicResearch, publicResearchLabels, type PublicResearchScope } from '../lib/public-research';
+import { findPublicResearch, norRecordFieldQuery, publicResearchLabels, type NorResearchLocation, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
 import PublicCaseEvidence from './PublicCaseEvidence';
 import PublicRepairOutcomes from './PublicRepairOutcomes';
 import { communityId, recordedSequence } from '../community/contract';
 import { lookupCodeFamilyMask } from '../lib/code-search';
+import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 
 const pageSize = 12;
 const evidenceRepository = 'https://github.com/fixmy-repair/CST-NOR-Studio/tree/main/docs/evidence';
 const flashControllerSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/808710xx.md';
+const norRecordSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/nor-error-manager-records.md';
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'cases', label: 'Cases', icon: ClipboardList },
@@ -40,9 +42,10 @@ const toolkitItems = [
   { id: 'replay', label: 'Replay evidence', icon: FlaskConical, description: 'Find observations by EMC build, diagnostic code, or PSQ step.' },
 ] as const;
 
-export default function PublicResearch({ initialCode, initialSequence, onDiagnostic, tools, back }: ResearchShellActions & {
+export default function PublicResearch({ initialCode, initialSequence, nor, onDiagnostic, tools, back }: ResearchShellActions & {
   initialCode: string;
   initialSequence?: string;
+  nor?: NorResearchLocation;
   onDiagnostic: (code: string) => void;
 }) {
   const landing = useMemo(() => {
@@ -55,7 +58,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
     const scope = category && (category === 'all' || category === 'repairs' || Object.hasOwn(publicResearchLabels, category))
       ? category as PublicResearchScope | 'repairs' : null;
     const query = (requested.get('q') ?? '').trim();
-    return { caseId: id('case'), recordId: id('record'), scope,
+    return { caseId: id('case'), recordId: id('record'), scope, sequence: recordedSequence(requested.get('psq')) ?? undefined,
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
   const [query, setQuery] = useState(initialCode || (landing.caseId ? '' : landing.query));
@@ -65,6 +68,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
   const [caseId, setCaseId] = useState(landing.caseId);
   const [recordId, setRecordId] = useState(landing.recordId);
   const [communityQuery, setCommunityQuery] = useState('');
+  const [repairSequence, setRepairSequence] = useState(landing.scope === 'repairs' ? landing.sequence : undefined);
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
     || section === 'evidence' || section === 'templates' || section === 'repairs' ? null : section;
@@ -74,6 +78,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
     if (section === next) return;
     setQuery('');
     setCommunityQuery('');
+    setRepairSequence(undefined);
     setCaseId('');
     setRecordId('');
     setLimit(pageSize);
@@ -96,6 +101,13 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
   const caseStep = caseCode && caseCode === initialCode ? initialSequence
     : section === 'sequence' || /^\s*PSQ\s/i.test(query) ? recordedSequence(query) ?? undefined : undefined;
   const mask = caseCode ? lookupCodeFamilyMask(caseCode) : undefined;
+  const norFields = nor ? norRecordFieldQuery(nor) : undefined;
+  const hasNorRecord = nor && (query === initialCode || query === norFields);
+  function openRepairs() {
+    navigate('repairs');
+    setQuery(caseCode ?? '');
+    setRepairSequence(caseStep);
+  }
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
   const activeCase = section === 'cases' && caseId;
@@ -135,7 +147,8 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
           </button>
         </li>)}
       </ul></section>}
-      {section === 'repairs' && <PublicRepairOutcomes key={query} initialCode={query} open={openCase} onDiagnostic={onDiagnostic}/>}
+      {section === 'repairs' && <PublicRepairOutcomes key={`${query}:${repairSequence ?? ''}`} initialCode={query}
+        initialSequence={repairSequence} open={openCase} onDiagnostic={onDiagnostic}/>}
       {scope && <section className="card">
         <h2>Find a code or research topic</h2>
         <div className="typed-editor">
@@ -144,10 +157,22 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
         </div>
         {caseCode && <div className="button-row">
           <button type="button" className="button" onClick={() => { navigate('cases'); setCommunityQuery(caseCode); }}>Find community cases for <code>{caseCode}</code></button>
-          <button type="button" className="button" onClick={() => { navigate('repairs'); setQuery(caseCode); }}>Find repair outcomes for <code>{caseCode}</code></button>
+          <button type="button" className="button" onClick={openRepairs}>Find repair outcomes for <code>{caseCode}</code></button>
+          {!hasNorRecord && lookupErrorManagerCode(caseCode) && <button type="button" className="button"
+            onClick={() => openFinding('field', 'partition1/ErrorManager')}>Browse stored NOR Error Manager fields</button>}
           {caseCode.startsWith('808710') && <a className="button" href={flashControllerSource} target="_blank" rel="noopener noreferrer">GitHub evidence for 808710xx <ArrowUpRight size={15}/></a>}
         </div>}
+        {!caseCode && caseStep && <button type="button" className="button" onClick={openRepairs}>Find repair outcomes for PSQ <code>{caseStep}</code></button>}
         <p role="status">{total ? `${total.toLocaleString()} matching records` : 'No matching research records.'}</p>
+      </section>}
+      {scope && hasNorRecord && <section className="card">
+        <h2>NOR Error Manager record</h2>
+        <p>{nor.bank} · Slot {String(nor.slot).padStart(2, '0')} · NVS offset <code>0x{nor.virtualOffset.toString(16).toUpperCase().padStart(4, '0')}</code></p>
+        <div className="button-row">
+          {norFields && query !== norFields && <button type="button" className="button" onClick={() => openFinding('field', norFields)}>View this slot’s field definitions</button>}
+          {query === norFields && <button type="button" className="button" onClick={() => openFinding('all', initialCode)}>Back to error code <code>{initialCode}</code></button>}
+          <a className="button" href={norRecordSource} target="_blank" rel="noopener noreferrer">NOR record evidence <ArrowUpRight size={15}/></a>
+        </div>
       </section>}
       {scope && (caseCode || caseStep) &&
         <PublicCaseEvidence key={`${caseCode ?? ''}:${caseStep ?? ''}`} code={caseCode ?? undefined} mask={mask}

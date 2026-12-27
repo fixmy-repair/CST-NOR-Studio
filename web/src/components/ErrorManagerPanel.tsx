@@ -86,9 +86,11 @@ function I2cHistoryDetails({entries}: {entries: ErrorRecord['I2cHistoryCandidate
   </details>;
 }
 
+type NorRecordLookup = (code: string, sequence: string | undefined, record: ErrorRecord) => void;
+
 function ErrorManagerRow({row, matched, pair, identity, onCapture, onLookup}: {
   row: ErrorManagerTableRow; matched: boolean; pair?: string; identity?: BoardIdentity;
-  onCapture?: (record: ErrorRecord) => void; onLookup?: (code: string, sequence?: string) => void;
+  onCapture?: (record: ErrorRecord) => void; onLookup?: NorRecordLookup;
 }) {
   const {record, code, entry, context} = row;
   const iso = context.rtc?.toISOString();
@@ -98,7 +100,8 @@ function ErrorManagerRow({row, matched, pair, identity, onCapture, onLookup}: {
     <td className="error-manager-date" title={hex(record.RtcCounterRaw, 8)}>
       {iso ? <time dateTime={iso}>{iso.slice(0, 10)}<br/>{iso.slice(11, 19)} UTC</time> : 'Unavailable'}
     </td>
-    <td><ResearchCodeButton code={code} sequence={hex(record.PowerSequenceStepIdRaw, 4)} onLookup={onLookup}/></td>
+    <td><ResearchCodeButton code={code} sequence={hex(record.PowerSequenceStepIdRaw, 4)}
+      onLookup={onLookup && ((code, step) => onLookup(code, step, record))}/></td>
     <td className="error-code-description">
       <strong>{entry?.label ?? 'Meaning not established'}</strong>
       <small>{entry?.confidence ?? 'Unknown(raw)'}{entry?.mask && ' · Family match'}</small>
@@ -292,7 +295,7 @@ export function ErrorManagerPanel({bank, onBankChange, headingRef, records, save
   headingRef: Ref<HTMLHeadingElement>;
   records: readonly ErrorRecord[];
   onCapture?: (record: ErrorRecord) => void;
-  onLookup?: (code: string, sequence?: string) => void;
+  onLookup?: NorRecordLookup;
 }) {
   const [sort, setSort] = useState<ErrorManagerSort>(defaultErrorManagerSort);
   const [reply, setReply] = useState('');
