@@ -10,13 +10,11 @@ import sys
 
 
 WEB = Path(__file__).resolve().parents[1]
-PUBLIC_REPOSITORY = "fixmy-repair/CST-NOR-Studio"
-GENERATED_CATALOGS = frozenset({
-    "emc-parameters.json", "error-codes.json", "error-manager-context.json", "fields.json",
-    "public-board-mappings.json", "public-emc-evidence.json", "system-error-codes.json",
-})
-CATALOG_PATHS = frozenset(f"src/generated/{name}" for name in GENERATED_CATALOGS | {"repair-contract.json"})
-DECODER_PATHS = frozenset(f"src/lib/{name}.ts" for name in ("codes", "access-suffixes", "startup-pairs", "flash-temperature"))
+FILES = json.loads((WEB / "src/research/catalog-receipt-files.json").read_text(encoding="utf-8"))
+PUBLIC_REPOSITORY = FILES["repository"]
+GENERATED_CATALOGS = frozenset(FILES["generated"])
+CATALOG_PATHS = frozenset(f"src/generated/{name}" for name in GENERATED_CATALOGS | {FILES["repairContract"]})
+DECODER_PATHS = frozenset(f"src/lib/{name}" for name in FILES["decoder"])
 REVIEWED_PATHS = CATALOG_PATHS | DECODER_PATHS
 
 

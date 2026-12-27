@@ -1,0 +1,6 @@
+{
+  "repository": "fixmy-repair/CST-NOR-Studio",
+  "generated": ["emc-parameters.json", "error-codes.json", "error-manager-context.json", "fields.json", "public-board-mappings.json", "public-emc-evidence.json", "system-error-codes.json"],
+  "repairContract": "repair-contract.json",
+  "decoder": ["codes.ts", "access-suffixes.ts", "startup-pairs.ts", "flash-temperature.ts"]
+}
