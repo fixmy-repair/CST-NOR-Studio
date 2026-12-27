@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Compare public cases by error code, PSQ step, or both in the same record. Matches show their original observations, evidence citations, and correction status, with a link to share the comparison.
 - Reviewed case follow-ups can support, contradict, or supersede earlier public observations. Superseded evidence remains accessible in the timeline and search results.
 - Community cases support structured bench readings. Diagnostic searches show measurement records with their actual link or same-case context.
 - Component mappings link to case evidence and repair outcomes for the recorded board revision and diagnostic code range.

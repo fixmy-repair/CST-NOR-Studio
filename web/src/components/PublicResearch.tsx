@@ -5,7 +5,8 @@ import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigat
 import CommunityResearch from './CommunityResearch';
 import PublicCaseEvidence from './PublicCaseEvidence';
 import PublicRepairOutcomes from './PublicRepairOutcomes';
-import { codeRange, communityId, recordedBoard, recordedSequence, type DiagnosticSearch } from '../community/contract';
+import { codeRange, communityId, comparisonModes, recordedBoard, recordedSequence,
+  type ComparisonMode, type ComparisonSelection, type DiagnosticSearch } from '../community/contract';
 import { lookupCodeFamilyMask } from '../lib/code-search';
 import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
@@ -63,14 +64,25 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
     const code = researchErrorCode(query) ?? undefined;
     const mask = requested.get('mask');
     const board = requested.get('board')?.slice(0, 48);
+    const left = id('compare');
+    const right = id('with');
+    const mode = requested.get('match') ?? 'all';
+    const comparison: ComparisonSelection | undefined = left && right && left !== right
+      ? { left, right, mode: Object.hasOwn(comparisonModes, mode) ? mode as ComparisonMode : 'all' }
+      : undefined;
     return { caseId: id('case'), recordId: id('record'), scope,
+      comparison,
       filter: { code, sequence: recordedSequence(requested.get('psq')) ?? undefined,
         measurements: requested.get('kind') === 'measurement',
         board: recordedBoard(board ?? null) ?? board, mask: code && mask && codeRange(code, mask) ? mask : undefined },
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
   const [query, setQuery] = useState(initialCode || (landing.caseId ? '' : landing.query));
-  const [section, setSection] = useState<Section>(initialCode ? 'all' : landing.caseId ? 'cases' : landing.scope ?? 'overview');
+  const [section, setSection] = useState<Section>(() => {
+    if (initialCode) return 'all';
+    if (landing.caseId) return 'cases';
+    return landing.comparison ? 'compare' : landing.scope ?? 'overview';
+  });
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<CaseTemplate | null>(null);
   const [caseId, setCaseId] = useState(landing.caseId);
@@ -145,7 +157,7 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         onClick={() => findEvidence({ measurements: true })}>Browse bench measurements</button>}
       {(section === 'overview' || section === 'cases' || section === 'compare' || (section === 'evidence' && !filteredEvidence)) &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
-          seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template}
+          seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} initialComparison={landing.comparison}
           onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
           openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="card"><h2>Research toolkit</h2><ul className="research-dashboard-list">

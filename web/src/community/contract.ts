@@ -33,6 +33,16 @@ export function communityCaseLink(caseId: string, recordId?: string) {
   return `/?${query}#research`;
 }
 
+export const comparisonModes = { all: 'Shared diagnostics', pair: 'Code and PSQ step', code: 'Error code', sequence: 'PSQ step' } as const;
+export type ComparisonMode = keyof typeof comparisonModes;
+export type ComparisonSelection = { left: string; right: string; mode: ComparisonMode };
+
+export function communityComparisonLink(left: string, right: string, mode: ComparisonMode) {
+  const query = new URLSearchParams({ compare: left, with: right });
+  if (mode !== 'all') query.set('match', mode);
+  return `/?${query}#research`;
+}
+
 export function recordedCode(raw: string | null) {
   const code = raw?.trim().replace(/^0x/i, '').toUpperCase();
   return code && /^[A-F0-9]{8}$/.test(code) && code !== '00000000' && code !== 'FFFFFFFF' ? code : null;
@@ -156,12 +166,18 @@ export interface CommunityRepairPage {
   more: boolean;
 }
 
+export type ComparisonRecord = Pick<CommunityRecord,
+  'id' | 'kind' | 'title' | 'code' | 'sequence' | 'source' | 'classification' | 'createdAt' | 'superseded' | 'result'>;
+
 export interface CommunityComparison {
+  cases: [CommunityCase, CommunityCase];
   shared: {
     code: string;
     sequence: string;
     leftRecord: string;
     rightRecord: string;
+    leftEvidence: ComparisonRecord;
+    rightEvidence: ComparisonRecord;
   }[];
   more: boolean;
 }

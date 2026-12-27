@@ -162,6 +162,15 @@
 .research-stat:nth-child(3) .research-stat-icon { background: #e7f4ed; color: #207152; }
 .research-stat:nth-child(4) .research-stat-icon { background: #f8eddd; color: #865719; }
 .research-dashboard-grid { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 16px; }
+.research-comparison-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.research-comparison-grid p { margin: 0; }
+.research-comparison-record {
+  display: grid; gap: 4px; justify-items: start; min-width: 0; padding: 12px;
+  background: #f7f7fb; border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere;
+}
+.research-comparison-record a svg { display: inline-block; vertical-align: middle; }
+.research-comparison-match { padding-block: 12px; }
+.research-comparison-match p { margin: 0 0 8px; }
 .research-dashboard-list { list-style: none; margin: 0; padding: 0; }
 .research-dashboard-list li + li { border-top: 1px solid var(--border); }
 .research-dashboard-link {
@@ -198,7 +207,7 @@
   .research-toolbar { position: static; min-height: 50px; }
   .research-toolbar .research-connection { display: none; }
   .research-content { gap: 12px; }
-  .research-dashboard-grid { grid-template-columns: minmax(0,1fr); }
+  .research-dashboard-grid, .research-comparison-grid { grid-template-columns: minmax(0,1fr); }
   .research-layout .card { padding: 14px; }
   .research-rail-footer { margin: 0; }
   .research-rail-footer a, .research-tools summary { min-height: 32px; }

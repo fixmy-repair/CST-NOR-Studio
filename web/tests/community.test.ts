@@ -130,6 +130,18 @@ it('shows reviewed corrections across publications and retains the original evid
   expect((await (await get('?view=repairs&code=80810001')).json()).records).toContainEqual(expect.objectContaining({ id: correctionId,
     diagnostic: { id: uartId, title: 'Earlier UART response', code: '80810001', sequence: '2039', relation: 'contradicts' } }));
 
+  const { id: otherCase } = await (await post({ action: 'case', title: 'Second case', symptoms: 'Fixture' })).json();
+  await post({ action: 'record', caseId: otherCase, kind: 'log', title: 'Second UART log', notes: 'Fixture', code: '80810002' });
+  const compare = '?compare=' + caseId + '&with=' + otherCase + '&match=code';
+  expect((await (await get(compare)).json()).shared).toEqual([expect.objectContaining({
+    code: '80810002', leftEvidence: expect.objectContaining({ id: diagnosisId, superseded: 1 }),
+  })]);
+  const active = await post({ action: 'record', caseId, kind: 'log', title: 'Active UART log', notes: 'Fixture', code: '80810002' });
+  const { id: activeId } = await active.json();
+  expect((await (await get(compare)).json()).shared).toEqual([expect.objectContaining({
+    code: '80810002', leftEvidence: expect.objectContaining({ id: activeId, superseded: 0 }),
+  })]);
+
   sqlite.prepare('UPDATE community_records SET hidden = 1 WHERE id = ?').run(correctionId);
   const afterHide = await (await get('?case=' + caseId)).json();
   expect(afterHide.diagnosis.title).toBe('Earlier diagnosis');
@@ -184,15 +196,49 @@ it('finds exact, family and same-record PSQ evidence without mixing separate obs
 
   const query = '?compare=' + left + '&with=' + right;
   const separate = await (await get(query)).json();
+  expect(separate.cases.map((item: { id: string }) => item.id)).toEqual([left, right]);
   expect(separate.shared).toEqual([
-    expect.objectContaining({ code: '80871055', sequence: '', leftRecord: pair, rightRecord: sharedCode }),
+    expect.objectContaining({ code: '80871055', sequence: '', leftRecord: pair, rightRecord: sharedCode,
+      leftEvidence: expect.objectContaining({ id: pair, kind: 'log', sequence: '204A' }),
+      rightEvidence: expect.objectContaining({ id: sharedCode, kind: 'log', sequence: '204B' }),
+    }),
     expect.objectContaining({ code: '', sequence: '204A', rightRecord: sharedStep }),
   ]);
   const actualPair = await record(right, '80871055', '204A');
+  const summary = await post({ action: 'record', caseId: right, kind: 'hypothesis', title: 'Later interpretation', notes: 'Fixture',
+    code: '80871055', sequence: '204A' });
+  sqlite.prepare("UPDATE community_records SET created_at='2035-01-01T00:00:00Z' WHERE id=?").run((await summary.json()).id);
   expect((await (await get(query)).json()).shared).toEqual([
-    { code: '80871055', sequence: '204A', leftRecord: pair, rightRecord: actualPair },
+    expect.objectContaining({ code: '80871055', sequence: '204A', leftRecord: pair, rightRecord: actualPair }),
   ]);
+  expect((await (await get(query + '&match=code')).json()).shared).toEqual([
+    expect.objectContaining({ code: '80871055', sequence: '' }),
+  ]);
+  expect((await (await get(query + '&match=sequence')).json()).shared).toEqual([
+    expect.objectContaining({ code: '', sequence: '204A' }),
+  ]);
+  expect((await get(query + '&match=unknown')).status).toBe(400);
   expect((await get('?compare=' + left + '&with=' + hidden)).status).toBe(404);
+});
+
+it('pages matching diagnostics in both cases and keeps their order in the requested comparison', async () => {
+  const { id: left } = await (await post({ action: 'case', title: 'Left', symptoms: 'Fixture' })).json();
+  const { id: right } = await (await post({ action: 'case', title: 'Right', symptoms: 'Fixture' })).json();
+  const add = sqlite.prepare(`INSERT INTO community_records(id,case_id,kind,title,notes,code,source,relation,created_at)
+    VALUES (?, ?, 'log', 'Diagnostic record', '', ?, '', '', '2026-12-18T00:00:00Z')`);
+  for (let index = 0; index < 32; index++) {
+    const code = (0x80880000 + index).toString(16).toUpperCase();
+    for (const caseId of [left, right]) add.run(crypto.randomUUID(), caseId, code);
+  }
+  const query = '?compare=' + right + '&with=' + left + '&match=code';
+  const first = await (await get(query)).json();
+  const second = await (await get(query + '&offset=30')).json();
+  expect(first.cases.map((item: { id: string }) => item.id)).toEqual([right, left]);
+  expect(first.shared).toHaveLength(30);
+  expect(first.more).toBe(true);
+  expect(second.more).toBe(false);
+  expect(second.shared.map((record: { code: string }) => record.code)).toEqual(['8088001E', '8088001F']);
+  expect(sqlite.prepare('SELECT case_id FROM community_records WHERE id = ?').get(second.shared[0].leftRecord)).toEqual({ case_id: right });
 });
 
 it('opens the actual timeline page for an evidence permalink and checks case membership', async () => {

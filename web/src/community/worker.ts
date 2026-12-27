@@ -1,6 +1,6 @@
 import {
-  codeRange, communityId, communityPageSize, maxMeasurementReadings, measurementUnits, recordedBoard, recordedCode,
-  recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit,
+  codeRange, communityId, communityPageSize, comparisonModes, maxMeasurementReadings, measurementUnits, recordedBoard, recordedCode,
+  recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
 
@@ -253,19 +253,24 @@ async function repairSearch(db: CommunitySession, params: URLSearchParams, offse
   })), more: results.length > pageSize };
 }
 
-async function compareEvidence(db: CommunitySession, left: string, right: string | null): Promise<CommunityComparison> {
+const comparisonRank: Record<ComparisonMode, number> = { all: -1, pair: 0, code: 1, sequence: 2 };
+
+async function compareEvidence(db: CommunitySession, left: string, right: string | null, mode: string, offset: number): Promise<CommunityComparison> {
   if (!communityId.test(left) || !right || !communityId.test(right) || left === right) {
     throw new CommunityError('Choose two different cases to compare.');
   }
-  const visible = await db.prepare('SELECT COUNT(*) AS count FROM community_cases WHERE id IN (?, ?) AND hidden = 0')
-    .bind(left, right).first<{ count: number }>();
-  if (visible?.count !== 2) throw new CommunityError('A case is unavailable.', 404);
+  if (!Object.hasOwn(comparisonModes, mode)) throw new CommunityError('Choose a valid diagnostic match.');
+  const rank = comparisonRank[mode as ComparisonMode];
+  const { results: cases } = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c
+    WHERE c.id IN (?, ?) AND c.hidden = 0 ORDER BY (c.id = ?) DESC`).bind(left, right, left).all<CommunityCase>();
+  if (cases.length !== 2) throw new CommunityError('A case is unavailable.', 404);
 
   const { results } = await db.prepare(`
     WITH observed AS (
-      SELECT r.id, r.case_id, r.code, r.sequence, r.created_at
+      SELECT r.id, r.case_id, r.code, r.sequence, r.created_at, r.title, r.source, r.classification, r.repair_result AS result,
+        CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, ${superseded} AS superseded
       FROM community_records r JOIN community_cases c ON c.id = r.case_id
-      WHERE r.case_id IN (?, ?) AND r.hidden = 0 AND c.hidden = 0
+      WHERE r.case_id IN (?, ?) AND r.hidden = 0 AND c.hidden = 0 AND (r.code <> '' OR r.sequence <> '')
     ), shared AS (
       SELECT code, sequence, 0 AS priority FROM observed WHERE code <> '' AND sequence <> ''
       GROUP BY code, sequence HAVING COUNT(DISTINCT case_id) = 2
@@ -273,19 +278,31 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
       SELECT code, '', 1 FROM observed WHERE code <> '' GROUP BY code HAVING COUNT(DISTINCT case_id) = 2
       UNION ALL
       SELECT '', sequence, 2 FROM observed WHERE sequence <> '' GROUP BY sequence HAVING COUNT(DISTINCT case_id) = 2
+    ), matches AS (
+      SELECT h.* FROM shared h WHERE h.priority = ? OR (? = -1 AND (h.priority = 0 OR NOT EXISTS (
+        SELECT 1 FROM shared pair WHERE pair.priority = 0 AND (pair.code = h.code OR pair.sequence = h.sequence)
+      )))
+      ORDER BY h.priority, h.code, h.sequence LIMIT ? OFFSET ?
     )
     SELECT h.code, h.sequence,
-      (SELECT id FROM observed r WHERE r.case_id = ? AND (h.code = '' OR r.code = h.code)
-        AND (h.sequence = '' OR r.sequence = h.sequence) ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS leftRecord,
-      (SELECT id FROM observed r WHERE r.case_id = ? AND (h.code = '' OR r.code = h.code)
-        AND (h.sequence = '' OR r.sequence = h.sequence) ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS rightRecord
-    FROM shared h
-    WHERE h.priority = 0 OR NOT EXISTS (
-      SELECT 1 FROM shared pair WHERE pair.priority = 0 AND (pair.code = h.code OR pair.sequence = h.sequence)
-    )
-    ORDER BY h.priority, h.code, h.sequence LIMIT ?
-  `).bind(left, right, left, right, pageSize + 1).all<CommunityComparison['shared'][number]>();
-  return { shared: results.slice(0, pageSize), more: results.length > pageSize };
+      l.id AS leftRecord, r.id AS rightRecord,
+      json_object('id', l.id, 'title', l.title, 'kind', l.kind, 'code', l.code, 'sequence', l.sequence, 'source', l.source,
+        'classification', l.classification, 'createdAt', l.created_at, 'superseded', l.superseded, 'result', l.result) AS leftEvidence,
+      json_object('id', r.id, 'title', r.title, 'kind', r.kind, 'code', r.code, 'sequence', r.sequence, 'source', r.source,
+        'classification', r.classification, 'createdAt', r.created_at, 'superseded', r.superseded, 'result', r.result) AS rightEvidence
+    FROM matches h
+    JOIN observed l ON l.id = (SELECT o.id FROM observed o WHERE o.case_id = ? AND (h.code = '' OR o.code = h.code)
+      AND (h.sequence = '' OR o.sequence = h.sequence) ORDER BY o.superseded, (o.kind = 'log') DESC, o.created_at DESC, o.id DESC LIMIT 1)
+    JOIN observed r ON r.id = (SELECT o.id FROM observed o WHERE o.case_id = ? AND (h.code = '' OR o.code = h.code)
+      AND (h.sequence = '' OR o.sequence = h.sequence) ORDER BY o.superseded, (o.kind = 'log') DESC, o.created_at DESC, o.id DESC LIMIT 1)
+    ORDER BY h.priority, h.code, h.sequence
+  `).bind(left, right, rank, rank, pageSize + 1, offset, left, right)
+    .all<{ code: string; sequence: string; leftRecord: string; rightRecord: string; leftEvidence: string; rightEvidence: string }>();
+  return { cases: [cases[0], cases[1]], more: results.length > pageSize,
+    shared: results.slice(0, pageSize).map(({ leftEvidence, rightEvidence, ...row }) => ({
+      ...row, leftEvidence: JSON.parse(leftEvidence), rightEvidence: JSON.parse(rightEvidence),
+    })),
+  };
 }
 
 export async function communityRequest(request: Request, env: CommunityEnvironment) {
@@ -307,7 +324,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
       const left = searchParams.get('compare');
-      if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with')));
+      if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with'), searchParams.get('match') ?? 'all', offset));
       const id = searchParams.get('case');
       if (id !== null) {
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);

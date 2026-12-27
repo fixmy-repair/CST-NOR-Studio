@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowUpRight, Check, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, Terminal, ThumbsUp } from 'lucide-react';
-import { communityCaseLink, communityPageSize, recordKinds, repairResults, type CommunityCase, type CommunityCaseDetail,
-  type ArchivedEvidenceLink, type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
+import { communityCaseLink, communityComparisonLink, communityPageSize, comparisonModes, recordKinds, repairResults,
+  type CommunityCase, type CommunityCaseDetail, type ArchivedEvidenceLink, type CommunityComparison,
+  type CommunityOverview, type CommunityRecord, type ComparisonMode, type ComparisonRecord, type ComparisonSelection, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
@@ -32,7 +33,7 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
 }
 
 export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit,
-  seedQuery = '', onDiagnostic, onSequence, onBoard, template }: {
+  seedQuery = '', onDiagnostic, onSequence, onBoard, template, initialComparison }: {
   section: 'overview' | 'cases' | 'compare' | 'evidence';
   caseId: string;
   recordId: string;
@@ -46,6 +47,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   onSequence: (sequence: string) => void;
   onBoard: (board: string) => void;
   template: CaseTemplate | null;
+  initialComparison?: ComparisonSelection;
 }) {
   const [overview, setOverview] = useState<CommunityOverview | null>(null);
   const [detail, setDetail] = useState<CommunityCaseDetail | null>(null);
@@ -186,7 +188,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         <label>Search case, board, model, error code, or PSQ step <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
         <button type="submit" className="button">Search</button>
       </form>
-      {overview && (section === 'compare' ? <CompareCases cases={overview.cases} open={select}/> : <CaseList entries={overview.cases} open={select}/>)}
+      {section === 'compare' ? <CompareCases cases={overview?.cases ?? []} initial={initialComparison}/>
+        : overview && <CaseList entries={overview.cases} open={select}/>}
       {overview && <PageControls page={listPage} more={overview.more} turn={setListPage}/>}
     </section>}
     {current && <>
@@ -299,55 +302,83 @@ function PageControls({ page, more, turn }: { page: number; more: boolean; turn:
   </div>;
 }
 
-function CompareCases({ cases, open }: { cases: CommunityCase[]; open: (caseId: string, recordId: string) => void }) {
-  const [first, setLeft] = useState<CommunityCase | null>(null);
-  const [second, setRight] = useState<CommunityCase | null>(null);
-  const left = first?.id;
-  const right = second?.id;
-  const items = [first, second];
-  const setters = [setLeft, setRight];
-  const [comparison, setComparison] = useState<CommunityComparison | null>(null);
-  const [error, setError] = useState('');
+type CaseChoice = { id: string; summary?: CommunityCase };
+
+function ComparedRecord({ consoleCase, record }: { consoleCase: CommunityCase; record: ComparisonRecord }) {
+  return <article className="research-comparison-record">
+    <small>{consoleCase.title}</small>
+    <a href={communityCaseLink(consoleCase.id, record.id)} className="text-button">{record.title}</a>
+    <small>{[recordKinds[record.kind], record.classification || 'Community reported', record.result && repairResults[record.result],
+      new Date(record.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</small>
+    <code>{[record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</code>
+    {!!record.superseded && <span className="research-kind">Superseded</span>}
+    {record.source && <a href={record.source} className="text-button" target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={14}/></a>}
+  </article>;
+}
+
+function CompareCases({ cases, initial }: { cases: CommunityCase[]; initial?: ComparisonSelection }) {
+  const [first, setFirst] = useState<CaseChoice>({ id: initial?.left ?? '' });
+  const [second, setSecond] = useState<CaseChoice>({ id: initial?.right ?? '' });
+  const [mode, setMode] = useState<ComparisonMode>(initial?.mode ?? 'all');
+  const [page, setPage] = useState(0);
+  const [outcome, setOutcome] = useState<{ query: string; data?: CommunityComparison; error?: string }>();
+  const left = first.id;
+  const right = second.id;
+  const query = left && right ? `?${new URLSearchParams({ compare: left, with: right, match: mode, offset: String(page * pageSize) })}` : '';
   useEffect(() => {
-    setComparison(null);
-    setError('');
-    if (!left || !right) return;
+    if (!query) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ compare: left, with: right });
-    void request<CommunityComparison>(`?${query}`, undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setComparison(result); })
-      .catch(error => { if (!controller.signal.aborted) setError(message(error)); });
+    void request<CommunityComparison>(query, undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setOutcome({ query, data }); })
+      .catch(error => { if (!controller.signal.aborted) setOutcome({ query, error: message(error) }); });
     return () => controller.abort();
-  }, [left, right]);
-  return <><div className="research-dashboard-grid">{items.map((item, index) => {
-    const options = item && !cases.some(candidate => candidate.id === item.id) ? [item, ...cases] : cases;
-    return <div key={index}
-    className="research-case-form">
-    <label>{index === 0 ? 'First case' : 'Second case'}
-      <select value={item?.id ?? ''} onChange={event => setters[index](options.find(candidate => candidate.id === event.target.value) ?? null)}>
-        <option value="">Choose a case</option>
-        {options.filter(item => item.id !== (index === 0 ? right : left)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select>
-    </label>
-    {item && <><p>{[item.board, item.model, `${item.records} records`].filter(Boolean).join(' · ')}</p>
-      <p className="community-notes">{item.symptoms}</p></>}
-  </div>;
-  })}</div>
-  {left && right && <section aria-label="Shared case evidence">
-    <h3>Shared diagnostic observations</h3>
-    {error ? <p className="research-alert" role="alert">{error}</p>
-      : !comparison ? <p role="status">Looking for shared records…</p>
-        : comparison.shared.length ? <ul className="research-dashboard-list">
-          {comparison.shared.map(({ code, sequence, leftRecord, rightRecord }) => <li key={code + sequence}>
-            <p>{code && sequence ? 'Same code and PSQ step in both records' : code ? 'Same recorded error code' : 'Same recorded PSQ step'}{' '}
-              <code>{[code, sequence && `PSQ ${sequence}`].filter(Boolean).join(' · ')}</code></p>
-            <div className="button-row">
-              <button type="button" className="button" onClick={() => open(left, leftRecord)}>First case evidence</button>
-              <button type="button" className="button" onClick={() => open(right, rightRecord)}>Second case evidence</button>
-            </div>
-          </li>)}
-        </ul> : <p>No shared error codes or PSQ steps.</p>}
-    {comparison?.more && <p>Showing the first {pageSize} shared observations.</p>}
-  </section>}
+  }, [query]);
+  const current = outcome?.query === query ? outcome : undefined;
+  const comparison = current?.data;
+  function casePicker(label: string, selected: CaseChoice, oppositeId: string, change: (choice: CaseChoice) => void) {
+    const summary = outcome?.data?.cases?.find(item => item.id === selected.id) ?? selected.summary ?? cases.find(item => item.id === selected.id);
+    const options = summary && !cases.some(item => item.id === summary.id) ? [summary, ...cases] : cases;
+    return <div className="research-case-form">
+      <label>{label}
+        <select value={selected.id} onChange={event => {
+          const id = event.target.value;
+          change({ id, summary: options.find(item => item.id === id) });
+          setPage(0);
+        }}>
+          <option value="">Choose a case</option>
+          {selected.id && !summary && <option value={selected.id}>Case from link</option>}
+          {options.filter(item => item.id !== oppositeId).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select>
+      </label>
+      {summary && <><p>{[summary.board, summary.model, summary.status, `${summary.records} records`].filter(Boolean).join(' · ')}</p>
+        <p className="community-notes">{summary.symptoms}</p></>}
+    </div>;
+  }
+  return <>
+    <div className="research-comparison-grid">
+      {casePicker('First case', first, right, setFirst)}
+      {casePicker('Second case', second, left, setSecond)}
+    </div>
+    {left && right && <section aria-label="Shared case evidence">
+      <div className="research-case-form research-inline-form">
+        <label>Match by<select value={mode} onChange={event => { setMode(event.target.value as ComparisonMode); setPage(0); }}>
+          {Object.entries(comparisonModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <a className="button" href={communityComparisonLink(left, right, mode)}>Comparison permalink <ArrowUpRight size={15}/></a>
+      </div>
+      {current?.error ? <p className="research-alert" role="alert">{current.error}</p>
+        : !comparison ? <p role="status">Looking for shared records…</p>
+          : comparison.shared.length ? <ul className="research-dashboard-list">
+            {comparison.shared.map(({ code, sequence, leftEvidence, rightEvidence }) => <li className="research-comparison-match" key={`${code}:${sequence}`}>
+              <p>{code && sequence ? 'Same code and PSQ step' : code ? 'Same error code' : 'Same PSQ step'}{' '}
+                <code>{[code, sequence && `PSQ ${sequence}`].filter(Boolean).join(' · ')}</code></p>
+              <div className="research-comparison-grid">
+                <ComparedRecord consoleCase={comparison.cases[0]} record={leftEvidence}/>
+                <ComparedRecord consoleCase={comparison.cases[1]} record={rightEvidence}/>
+              </div>
+            </li>)}
+          </ul> : <p>No matches for this comparison.</p>}
+      {comparison && <PageControls page={page} more={comparison.more} turn={setPage}/>}
+    </section>}
   </>;
 }
