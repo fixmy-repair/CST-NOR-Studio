@@ -22,7 +22,8 @@ export interface CommunityEnvironment {
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
-const maxBody = 32_768;
+const maxRecordBody = 16_384;
+const maxUartBatchBody = 32_768;
 const pageSize = communityPageSize;
 const boardMatches = "UPPER(REPLACE(REPLACE(TRIM(c.board), ' ', ''), '-', '')) = ?";
 const lastDiagnostic = "FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code <> '' OR r.sequence <> '') ORDER BY r.created_at DESC, r.id DESC LIMIT 1";
@@ -48,7 +49,8 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
   if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
     throw new CommunityError('Expected JSON.', 415);
   }
-  if (Number(request.headers.get('Content-Length')) > maxBody) throw new CommunityError('The submission is too long.', 413);
+  const contentLength = Number(request.headers.get('Content-Length'));
+  if (contentLength > maxUartBatchBody) throw new CommunityError('The submission is too long.', 413);
   const reader = request.body?.getReader();
   if (!reader) throw new CommunityError('The submission is empty.');
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -59,13 +61,18 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.length;
-      if (size > maxBody) throw new CommunityError('The submission is too long.', 413);
+      if (size > maxUartBatchBody) throw new CommunityError('The submission is too long.', 413);
       text += decoder.decode(chunk.value, { stream: true });
     }
     const data: unknown = JSON.parse(text + decoder.decode());
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CommunityError('Expected a submission object.');
-    return data as Record<string, unknown>;
+    const submission = data as Record<string, unknown>;
+    if (submission.action !== 'uart-batch' && Math.max(size, contentLength || 0) > maxRecordBody) {
+      throw new CommunityError('The submission is too long.', 413);
+    }
+    return submission;
   } catch (error) {
+    if (Math.max(size, contentLength || 0) > maxRecordBody) throw new CommunityError('The submission is too long.', 413);
     if (error instanceof CommunityError) throw error;
     throw new CommunityError('The submission could not be read.');
   } finally {

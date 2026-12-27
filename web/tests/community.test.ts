@@ -160,6 +160,16 @@ it('queues a UART batch atomically and reuses the same receipt on retry', async 
   expect(sqlite.prepare('SELECT COUNT(*) AS total FROM community_submissions WHERE case_id=?').get(caseId)?.total).toBe(2);
 });
 
+it('allows full-length multibyte notes on a batch of 64 UART records', async () => {
+  const { id: caseId } = await (await post({ action: 'case', title: 'Full batch fixture', symptoms: 'No display' })).json();
+  const records = Array.from({ length: 64 }, (_, index) => ({ code: (0x80871000 + index).toString(16).toUpperCase(),
+    sequence: '2039', socTemperatureC: 31.28, ambientTemperatureC: 22.75 }));
+  const input = { action: 'uart-batch', caseId, requestId: crypto.randomUUID(), records, notes: '測'.repeat(3500) };
+  expect(new TextEncoder().encode(JSON.stringify(input)).length).toBeGreaterThan(16_384);
+  expect((await submit(input)).status).toBe(202);
+  expect(sqlite.prepare('SELECT COUNT(*) AS total FROM community_submissions WHERE case_id=?').get(caseId)?.total).toBe(64);
+});
+
 it('returns one published diagnostic record per case, ranking same-step matches first', async () => {
   const { id: exact } = await (await post({ action: 'case', title: 'Exact fixture', symptoms: 'One beep' })).json();
   const { id: other } = await (await post({ action: 'case', title: 'Other fixture', symptoms: 'No video' })).json();
