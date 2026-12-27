@@ -198,7 +198,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
       {(section === 'overview' || section === 'cases' || section === 'compare') &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} templates={[...builtInCaseTemplates, ...savedTemplates]}
-          initialComparison={landing.comparison} canContribute={canContribute}
+          initialComparison={landing.comparison} canContribute={canContribute} canModerate={canContribute && account.role === 'owner'}
           onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
           openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="panel"><div className="section-head"><h2>Research toolkit</h2></div><div className="toolkit">

@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Comments publish after Cloudflare verification. Commenters can edit or remove their own comments, and the site owner can moderate comments and remove cases. Anyone can report a case or comment to the owner dashboard.
 - Simplified Research Studio sign-in and signup after the owner account was enrolled. Owner sign-in still verifies an authenticator code.
 - Ported the original PS5 Research Studio layout across Overview, Cases, Compare, ErrorManager, Evidence, Components, and Templates. Component and template drafts are saved in the current browser.
 - The original ErrorManager collections and component registry use reviewed public descriptions, GitHub evidence, and links to matching console cases.

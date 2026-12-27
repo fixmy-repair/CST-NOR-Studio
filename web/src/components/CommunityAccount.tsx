@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { fetchCommunity } from '../community/client';
 import type { AccountStatus } from '../community/account-client';
-import { communityCaseStatuses } from '../community/contract';
+import { communityCaseLink, communityCaseStatuses, communityReportReasons } from '../community/contract';
+import { CommunityRemoveButton, type PendingCommunityReport } from './CommunityReportActions';
 
 type Signup = { id: string; username: string; application: string; createdAt: string };
-type PendingComment = { id: string; name: string; body: string; caseTitle: string };
 type PendingSubmission = {
   id: string; action: 'case' | 'record'; username?: string; caseTitle?: string;
   payload: { title: string; symptoms?: string; notes?: string; board?: string; model?: string; edition?: string; boardNotes?: string;
@@ -12,8 +12,8 @@ type PendingSubmission = {
     socTemperatureC?: number; ambientTemperatureC?: number; batchId?: string; batchPosition?: number; batchSize?: number;
     measurements?: unknown[]; uartRecords?: { id: string; code: string; sequence: string; socTemperatureC?: number; ambientTemperatureC?: number }[] };
 };
-type Queue = { signups: Signup[]; submissions: PendingSubmission[]; comments: PendingComment[] };
-type ReviewKind = 'signup' | 'submission' | 'comment';
+type Queue = { signups: Signup[]; submissions: PendingSubmission[]; reports: PendingCommunityReport[] };
+type ReviewKind = 'signup' | 'submission';
 
 function formFields(event: FormEvent<HTMLFormElement>) {
   return Object.fromEntries(new FormData(event.currentTarget));
@@ -62,11 +62,23 @@ function OwnerDashboard() {
     finally { setBusy(''); }
   }
 
+  async function dismiss(id: string) {
+    setBusy(id);
+    setMessage('');
+    setError('');
+    try {
+      await fetchCommunity('', { action: 'dismiss-report', id });
+      setMessage('Report dismissed.');
+      setRefresh(value => value + 1);
+    } catch (issue) { setError(issue instanceof Error ? issue.message : 'The report could not be dismissed.'); }
+    finally { setBusy(''); }
+  }
+
   return <>
-    <div className="pagehead"><div><h1>Owner dashboard</h1><p>Review contributor applications, case submissions, and comments.</p></div>
+    <div className="pagehead"><div><h1>Owner dashboard</h1><p>Review contributor applications, case submissions, and community reports.</p></div>
       <button type="button" className="btn" onClick={() => { setError(''); setRefresh(value => value + 1); }}>Refresh queue</button></div>
     <div className="tabs" aria-label="Review queue">
-      {([['signups','Signups'],['submissions','Cases and evidence'],['comments','Comments']] as const).map(([key, title]) =>
+      {([['signups','Signups'],['submissions','Cases and evidence'],['reports','Reports']] as const).map(([key, title]) =>
         <button key={key} type="button" className={tab === key ? 'selected' : ''} aria-pressed={tab === key}
           onClick={() => { setTab(key); setError(''); }}>{title}{queue ? ` (${queue[key].length})` : ''}</button>)}
     </div>
@@ -117,13 +129,19 @@ function OwnerDashboard() {
           </form>
         </details>;
       })}
-      {tab === 'comments' && queue?.comments.map(item => <details className="queue-item" key={item.id}>
-        <summary><strong>{item.name}</strong> <small>{item.caseTitle}</small></summary>
-        <form className="community-review-form" onSubmit={event => void review(event, 'comment', item.id)}>
-          <label className="field"><span>Display name</span><input name="name" maxLength={48} defaultValue={item.name} required/></label>
-          <label className="field"><span>Reviewed comment</span><textarea name="body" maxLength={2000} rows={4} defaultValue={item.body} required/></label>
-          <ConfirmReview/><ReviewButtons busy={!!busy}/>
-        </form>
+      {tab === 'reports' && queue?.reports.map(item => <details className="queue-item" key={item.id}>
+        <summary><strong>{item.commentId ? 'Comment report' : 'Case report'} · {item.caseTitle}</strong>{' '}
+          <small>{communityReportReasons[item.reason]}</small></summary>
+        {item.details && <p className="pretext">{item.details}</p>}
+        {item.commentId && <blockquote><strong>{item.name}</strong><p className="pretext">{item.body}</p></blockquote>}
+        <div className="line wrap">
+          <a className="btn" href={communityCaseLink(item.caseId)}>Open case</a>
+          <button type="button" className="btn" disabled={!!busy} onClick={() => void dismiss(item.id)}>Dismiss report</button>
+          <CommunityRemoveButton kind={item.commentId ? 'comment' : 'case'} id={item.commentId ?? item.caseId} onRemoved={() => {
+            setMessage(item.commentId ? 'Comment removed.' : 'Case removed.');
+            setRefresh(value => value + 1);
+          }}/>
+        </div>
       </details>)}
     </section>
   </>;

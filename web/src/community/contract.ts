@@ -6,6 +6,9 @@ export { repairResults, type RepairResult } from '../research/repair-validation'
 
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+export const communityReportReasons = {
+  spam: 'Spam', abuse: 'Harassment or abuse', privacy: 'Private information', incorrect: 'Inaccurate or misleading', other: 'Other',
+} as const;
 export const communityPageSize = 30;
 export const communityUartBatchLimit = 64;
 export const communityCaseStatuses = ['Investigating', 'Testing', 'Resolved', 'Unresolved', 'Archived', 'Open', 'Inconclusive'] as const;
@@ -121,6 +124,7 @@ export interface CommunityOverview {
 }
 
 export interface CommunityCaseDetail {
+  reportSitekey?: string;
   case: CommunityCase;
   diagnosis: Pick<CommunityRecord, 'title' | 'notes'> | null;
   records: CommunityRecord[];

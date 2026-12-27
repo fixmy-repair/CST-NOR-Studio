@@ -680,34 +680,102 @@ it('rejects retired setup and requires a fresh code for the enrolled owner', asy
   expect((await submit({ action: 'owner-verify', code }, { Cookie: second.headers.get('Set-Cookie')!.split(';')[0] })).status).toBe(401);
 });
 
-it('validates anonymous comment tokens and publishes only moderated comment and case text', async () => {
-  const owner = seedSession('owner');
-  const { id: caseId } = await (await post({ action: 'case', title: 'Public fixture', symptoms: 'One beep.' })).json();
-  const { id: draftId } = await (await submit({ action: 'case', title: 'Private draft', symptoms: 'Raw notes' })).json();
-  const source = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/fixture.md';
-  let uses = 0;
+function mockCommunityVerification() {
+  const used = new Set<string>();
   vi.stubGlobal('fetch', vi.fn(async (input: string, options?: RequestInit) => {
     if (input.startsWith('https://raw.githubusercontent.com/')) return new Response('# Reviewed evidence');
-    const token = (options?.body as URLSearchParams).get('response');
-    return Response.json({ success: token === 'wrong-action' || uses++ === 0,
-      hostname: 'localhost', action: token === 'wrong-action' ? 'different' : 'comment' });
+    const token = (options?.body as URLSearchParams).get('response') ?? '';
+    const success = !used.has(token);
+    used.add(token);
+    return Response.json({ success, hostname: 'localhost', action: token.startsWith('report-') ? 'report' : 'comment' });
   }));
+}
+
+it('publishes verified comments immediately and restricts changes to the commenter or site owner', async () => {
+  mockCommunityVerification();
+  const owner = seedSession('owner');
+  const { id: caseId } = await (await post({ action: 'case', title: 'Public fixture', symptoms: 'One beep.' })).json();
   const comment = { action: 'comment', caseId, name: 'Repair reader', body: 'I observed the same symptom.' };
-  expect((await submit({ ...comment, turnstile: 'wrong-action' }, { Cookie: '' })).status).toBe(403);
-  const pending = await submit({ ...comment, turnstile: 'fixture-token' }, { Cookie: '' });
-  expect(pending.status).toBe(202);
+  expect((await submit({ ...comment, turnstile: 'report-wrong-action' }, { Cookie: '' })).status).toBe(403);
+  expect((await submit({ ...comment, body: 'Serial number: CONSOLE123', turnstile: 'scrub' }, { Cookie: '' })).status).toBe(400);
+  const posted = await submit({ ...comment, turnstile: 'fixture-token' }, { Cookie: '' });
+  expect(posted.status).toBe(201);
+  expect(posted.headers.get('Set-Cookie')).toMatch(/__Host-cst_commenter=.+; Path=\/; Max-Age=.+; Secure; HttpOnly; SameSite=Strict/);
+  const browser = posted.headers.get('Set-Cookie')!.split(';')[0];
+  const { id } = await posted.json();
+  const read = (cookie = '') => get(`?view=comments&case=${caseId}`, cookie).then(response => response.json());
+  expect(await read()).toMatchObject({ comments: [{ id, body: comment.body, canManage: 0 }], sitekey: 'fixture-sitekey' });
+  expect((await read(browser)).comments).toMatchObject([{ canManage: 1 }]);
+  expect((await read(owner)).comments).toMatchObject([{ canManage: 1 }]);
   expect((await submit({ ...comment, turnstile: 'fixture-token' }, { Cookie: '' })).status).toBe(403);
-  expect(await (await get(`?view=comments&case=${caseId}`)).json()).toMatchObject({ comments: [], sitekey: 'fixture-sitekey' });
-  const { id } = await pending.json();
-  const review = { action: 'moderate', id, kind: 'comment', decision: 'approve', reviewed: true, name: comment.name };
-  expect((await submit({ ...review, body: 'Serial number: CONSOLE123' }, { Cookie: owner })).status).toBe(400);
-  expect((await submit({ ...review, body: comment.body }, { Cookie: owner })).status).toBe(200);
-  expect((await submit({ ...review, body: comment.body }, { Cookie: owner })).status).toBe(409);
-  expect(await (await get(`?view=comments&case=${caseId}`)).json()).toMatchObject({ comments: [{ body: comment.body }] });
-  const publish = { ...review, id: draftId, kind: 'submission', title: 'Reviewed case', notes: 'Verified one beep.', board: 'EDM-044' };
+  const edit = { action: 'edit-comment', id, name: comment.name, body: 'Added test conditions.' };
+  expect((await submit(edit, { Cookie: '' })).status).toBe(403);
+  expect((await submit(edit, { Cookie: '__Host-cst_commenter=' + 'x'.repeat(43) })).status).toBe(404);
+  expect((await submit({ ...edit, body: 'Serial number: CONSOLE123' }, { Cookie: browser })).status).toBe(400);
+  expect((await submit(edit, { Cookie: browser })).status).toBe(200);
+  expect((await read()).comments).toMatchObject([{ body: edit.body, editedAt: expect.any(String) }]);
+  expect((await submit({ ...edit, body: 'Owner edit' }, { Cookie: owner })).status).toBe(200);
+  expect((await submit({ action: 'remove-comment', id }, { Cookie: browser })).status).toBe(200);
+  expect((await read()).comments).toEqual([]);
+  const member = await submit({ ...comment, turnstile: 'member-comment' });
+  expect(member.status).toBe(201);
+  expect(member.headers.get('Set-Cookie')).toBeNull();
+  const { id: memberComment } = await member.json();
+  expect((await read(contributor)).comments).toMatchObject([{ id: memberComment, canManage: 1 }]);
+  expect((await read(browser)).comments).toMatchObject([{ id: memberComment, canManage: 0 }]);
+  expect((await submit({ action: 'remove-comment', id: memberComment }, { Cookie: owner })).status).toBe(200);
+});
+
+it('accepts private public reports and restricts dismissal and case removal to the site owner', async () => {
+  mockCommunityVerification();
+  const owner = seedSession('owner');
+  const { id: caseId } = await (await post({ action: 'case', title: 'Public report target', symptoms: 'One beep.' })).json();
+  const { id: otherCase } = await (await post({ action: 'case', title: 'Other case', symptoms: 'One beep.' })).json();
+  const { id: recordId } = await (await post({ action: 'record', caseId, kind: 'repair', title: 'Public repair', notes: 'Test result' })).json();
+  const { id: commentId } = await (await submit({ action: 'comment', caseId, body: 'Public text', turnstile: 'comment-token' })).json();
+  const base = { action: 'report', caseId, reason: 'privacy', details: 'Private reporter notes.' };
+  expect((await submit({ ...base, reason: 'unknown', turnstile: 'report-invalid' }, { Cookie: '' })).status).toBe(400);
+  expect((await submit({ ...base, caseId: otherCase, commentId, turnstile: 'report-wrong-target' }, { Cookie: '' })).status).toBe(404);
+  expect((await submit({ ...base, turnstile: 'comment-wrong-action' }, { Cookie: '' })).status).toBe(403);
+  const flagged = await submit({ ...base, turnstile: 'report-case' }, { Cookie: '' });
+  expect(flagged.status).toBe(201);
+  const reporter = flagged.headers.get('Set-Cookie')!.split(';')[0];
+  const { id: first } = await flagged.json();
+  expect((await submit({ ...base, turnstile: 'report-duplicate' }, { Cookie: reporter })).status).toBe(409);
+  expect((await submit({ ...base, commentId, turnstile: 'report-comment' }, { Cookie: reporter })).status).toBe(201);
+  expect((await get('?view=moderation', contributor)).status).toBe(403);
+  expect((await (await get('?view=moderation', owner)).json()).reports).toMatchObject(expect.arrayContaining([
+    expect.objectContaining({ id: first, caseId, commentId: null, reason: 'privacy', details: base.details }),
+    expect.objectContaining({ caseId, commentId, reason: 'privacy', body: 'Public text' }),
+  ]));
+  expect(JSON.stringify(await (await get(`?case=${caseId}`)).json())).not.toContain(base.details);
+  expect((await submit({ action: 'dismiss-report', id: first }, { Cookie: reporter })).status).toBe(403);
+  expect((await submit({ action: 'dismiss-report', id: first }, { Cookie: owner })).status).toBe(200);
+  expect((await get(`?case=${caseId}`)).status).toBe(200);
+  expect((await submit({ ...base, turnstile: 'report-second-case' })).status).toBe(201);
+  expect((await submit({ action: 'remove-case', id: caseId })).status).toBe(403);
+  expect((await submit({ action: 'remove-comment', id: commentId }, { Cookie: owner })).status).toBe(200);
+  expect((await (await get('?view=moderation', owner)).json()).reports).toMatchObject([{ caseId, commentId: null }]);
+  expect((await submit({ action: 'remove-case', id: caseId }, { Cookie: owner })).status).toBe(200);
+  expect((await get(`?case=${caseId}`)).status).toBe(404);
+  expect((await get(`?view=comments&case=${caseId}`)).status).toBe(404);
+  expect((await get(`?compare=${caseId}&with=${otherCase}`)).status).toBe(404);
+  expect((await submit({ action: 'vote', recordId, voted: true }, { Cookie: '' })).status).toBe(404);
+  expect((await (await get('?view=repairs')).json()).records).toEqual([]);
+  expect((await (await get('?view=moderation', owner)).json()).reports).toEqual([]);
+  expect(sqlite.prepare('SELECT hidden FROM community_cases WHERE id=?').get(caseId)).toEqual({ hidden: 1 });
+});
+
+it('still publishes only reviewed cases with commit-pinned GitHub evidence', async () => {
+  mockCommunityVerification();
+  const owner = seedSession('owner');
+  const { id } = await (await submit({ action: 'case', title: 'Private draft', symptoms: 'Raw notes' })).json();
+  const source = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/fixture.md';
+  const publish = { action: 'moderate', id, kind: 'submission', decision: 'approve', reviewed: true,
+    title: 'Reviewed case', notes: 'Verified one beep.', board: 'EDM-044' };
   expect((await submit({ ...publish, source: source.replace('a'.repeat(40), 'main') }, { Cookie: owner })).status).toBe(400);
   expect((await submit({ ...publish, source }, { Cookie: owner })).status).toBe(200);
-  expect(await (await get(`?case=${draftId}`)).json()).toMatchObject({
+  expect(await (await get(`?case=${id}`)).json()).toMatchObject({
     case: { title: 'Reviewed case', symptoms: 'Verified one beep.', evidence: source },
   });
 });

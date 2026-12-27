@@ -13,6 +13,7 @@ import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './Co
 import type { CaseTemplate } from '../research/case-templates';
 import PublicNewCase from './PublicNewCase';
 import CommunityComments from './CommunityComments';
+import { CommunityRemoveButton, CommunityReportButton } from './CommunityReportActions';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
 const kinds = Object.keys(recordKinds) as RecordKind[];
@@ -53,7 +54,7 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
 
 const emptyCaseFilters = { code: '', sequence: '', board: '', status: '' };
 
-export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit, canContribute,
+export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit, canContribute, canModerate,
   seedQuery = '', onDiagnostic, onSequence, onBoard, template, templates, initialComparison }: {
   section: 'overview' | 'cases' | 'compare';
   caseId: string;
@@ -64,6 +65,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   setCreating: (open: boolean) => void;
   toolkit: ReactNode;
   canContribute: boolean;
+  canModerate: boolean;
   seedQuery?: string;
   onDiagnostic: (code: string) => void;
   onSequence: (sequence: string) => void;
@@ -274,7 +276,13 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
     {current && <>
       <div className="line"><button className="back" type="button" onClick={() => select('')}><ChevronLeft size={17}/> Cases</button></div>
       <PrototypePageHeading title={current.case.title} summary={[current.case.board,current.case.model,current.case.edition].filter(Boolean).join(' · ')}
-        label={<CaseStatus status={current.case.status || 'Open'}/>}/>
+        label={<CaseStatus status={current.case.status || 'Open'}/>} action={<div className="line wrap">
+          <CommunityReportButton key={current.case.id} caseId={current.case.id} sitekey={current.reportSitekey}/>
+          {canModerate && <CommunityRemoveButton key={`remove-${current.case.id}`} kind="case" id={current.case.id} onRemoved={() => {
+            select('');
+            setRefresh(value => value + 1);
+          }}/>}
+        </div>}/>
       <div className="detail-grid">
         <PrototypePanel title="Case overview">
           <h3 className="subhead">Symptoms</h3><p className="pretext">{current.case.symptoms || 'Not recorded'}</p>

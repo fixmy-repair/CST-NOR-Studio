@@ -8,7 +8,7 @@ import { benchRecordLimit, readBenchCase, type StoredBenchRecord } from '../rese
 
 import { CommunityError, field, response, type CommunityEnvironment, type CommunitySession } from './http';
 import { accountAction, accountStatus, requireContributor } from './auth';
-import { commentsPage, moderate, moderationQueue, submitComment } from './moderation';
+import { changeComment, commentsPage, communitySitekey, dismissReport, fileReport, moderate, moderationQueue, removeCase, submitComment } from './moderation';
 export type { CommunityEnvironment } from './http';
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
@@ -534,7 +534,8 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         const records = results.slice(0, pageSize).map(({ linked, tests, measurements, ...record }) => ({
           ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests), measurements: JSON.parse(measurements),
         }));
-        return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
+        return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord,
+          reportSitekey: communitySitekey(env, request) });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120).toLowerCase();
       const caseView = searchParams.get('view') === 'cases';
@@ -578,6 +579,10 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     }
     if (['sign-in','sign-up','sign-out','owner-verify'].includes(action)) return await accountAction(request, db, env, action, data);
     if (action === 'comment') return await submitComment(request, db, env, data);
+    if (action === 'edit-comment' || action === 'remove-comment') return await changeComment(request, db, data, action === 'remove-comment');
+    if (action === 'remove-case') return await removeCase(request, db, data);
+    if (action === 'report') return await fileReport(request, db, env, data);
+    if (action === 'dismiss-report') return await dismissReport(request, db, data);
     if (action === 'moderate') return await moderate(request, db, data);
     if (!['case','record','uart-batch','uart-case','vote'].includes(action)) throw new CommunityError('Unknown submission.');
     const contributor = action === 'vote' ? '' : (await requireContributor(request, db)).id;
