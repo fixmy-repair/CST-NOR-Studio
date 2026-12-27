@@ -158,7 +158,8 @@ async function queueUartBatch(db: CommunitySession, data: Record<string, unknown
     const hex = Array.from(new Uint8Array(bytes).slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
     const id = `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
     const title = `UART / EMC ${diagnostic.code}${diagnostic.sequence ? ` · PSQ ${diagnostic.sequence}` : ''}`;
-    return { id, payload: { kind: 'log', title, notes, source, ...relationship, ...diagnostic, batchId: requestId, batchPosition: index + 1 } };
+    return { id, payload: { kind: 'log', title, notes, source, ...relationship, ...diagnostic,
+      batchId: requestId, batchPosition: index + 1, batchSize: diagnostics.length } };
   }));
   const entries = JSON.stringify(rows);
   await db.prepare(`

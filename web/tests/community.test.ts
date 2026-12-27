@@ -156,6 +156,8 @@ it('queues a UART batch atomically and reuses the same receipt on retry', async 
   })));
   expect((await get(`?case=${caseId}&record=${pending[0].id}`)).status).toBe(404);
   expect((await submit({ ...batch, notes: 'Different payload' })).status).toBe(409);
+  expect((await submit({ ...batch, records: records.slice(0, 1) })).status).toBe(409);
+  expect((await submit({ ...batch, records: [...records, { code: '80871060' }] })).status).toBe(409);
   expect((await submit({ ...batch, requestId: crypto.randomUUID(), records: [...records, { code: 'FFFFFFFF' }] })).status).toBe(400);
   expect(sqlite.prepare('SELECT COUNT(*) AS total FROM community_submissions WHERE case_id=?').get(caseId)?.total).toBe(2);
 });
