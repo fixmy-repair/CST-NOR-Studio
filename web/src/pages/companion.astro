@@ -1,0 +1,86 @@
+---
+import '../styles/global.css';
+import { safariCompanionEnabled } from '../lib/safariCompanion';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#090d17" />
+    <title>Hardware companion · C.S.T. NOR Studio</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header"><div class="brand"><div class="brand-mark">C.S.T.</div><div><strong>C.S.T. <span>NOR Studio</span></strong><small>Hardware companion for SPI NOR programmers</small></div></div></header>
+      <main class="main-area companion-page">
+        <a href="/" class="text-button">← Back to workbench</a>
+        <section class="card">
+          <h1>Connect your programmer</h1>
+          <p>Open the installed companion. In Programmer or UART, press Connect and approve the request in the companion window.</p>
+          {safariCompanionEnabled
+            ? <p>In Safari, enable C.S.T. NOR Companion in Settings → Extensions and allow this website.</p>
+            : <p>In Safari, use the companion window for hardware access and open saved NOR dumps here.</p>}
+          <div class="button-row">
+            <a class="button primary" href="/">Open workbench</a>
+            {safariCompanionEnabled&&<a class="button" href="cst-nor://open">Open Companion</a>}
+          </div>
+          <p class="card-note">On macOS, the companion can keep listening from the menu bar when you close its window. Choose Quit Companion to stop it. NOR images and UART data stay on this computer.</p>
+        </section>
+        <section class="card">
+          <h2>Install the companion</h2>
+          <p id="release-status">Checking companion downloads…</p>
+          <div id="release-downloads" class="button-row"></div>
+          <div id="release-checksums"></div>
+          <div id="mac-install-steps" hidden><p>Quit any older companion first. Open the download, move <strong>C.S.T. NOR Companion.app</strong> to Applications, and open it from there.</p></div>
+          <div id="windows-install-steps" hidden><p>Unzip the Windows x64 download and run <strong>Ch34x.Companion.Windows.exe</strong>. Keep the <strong>bridge</strong> folder beside the app. The utility has a normal window with a Quit button. Windows hardware testing is still pending.</p></div>
+          <p id="release-checksum-help" class="card-note" hidden>Verify the downloaded ZIP against its SHA-256 shown below before opening it. Hardware files stay on your computer.</p>
+          <p class="card-note">The downloads include the local hardware runtime, so no separate .NET install is needed. The website remains a small, offline-capable app.</p>
+          <p class="card-note">Hardware writing is limited to identified EF7015 chips with an isolated power setup, two matching reads, a downloaded backup, and full-chip verification.</p>
+        </section>
+      </main>
+    </div>
+    <script>
+      type Download = {platform:string;os:'mac'|'windows';url:string;sha256:string;size?:number};
+      type Release = {version:string;status:string;downloads:Download[]};
+      void fetch('/companion/releases.json?live=1', {cache:'no-store'}).then(async response => {
+        if (!response.ok) throw new Error('release manifest unavailable');
+        return response.json() as Promise<Release>;
+      }).then(release => {
+        const status = document.getElementById('release-status')!;
+        const downloads = document.getElementById('release-downloads')!;
+        const checksums = document.getElementById('release-checksums')!;
+        if (release.status === 'local') {
+          status.textContent = 'The companion is installed. Open its window, then connect from the workbench.';
+          return;
+        }
+        if (!['preview', 'released'].includes(release.status) || release.downloads.length === 0) {
+          status.textContent = 'No companion download is available right now.';
+          return;
+        }
+        const platform = ((navigator as Navigator & {userAgentData?:{platform?:string}}).userAgentData?.platform || navigator.userAgent).toLowerCase();
+        const detectedOs = platform.includes('win') ? 'windows' : platform.includes('mac') ? 'mac' : null;
+        status.textContent = `Version ${release.version}${release.status === 'preview' ? ' · preview downloads' : ''}`;
+        document.getElementById('mac-install-steps')!.hidden = detectedOs === 'windows';
+        document.getElementById('windows-install-steps')!.hidden = detectedOs === 'mac';
+        document.getElementById('release-checksum-help')!.hidden = false;
+        for (const item of [...release.downloads].sort((a,b)=>Number(b.os===detectedOs)-Number(a.os===detectedOs))) {
+          const link = document.createElement('a');
+          link.className = `button${item.os===detectedOs?' primary':''}`;
+          link.href = item.url;
+          link.textContent = `Download for ${item.platform}${item.os===detectedOs?' · this computer':''}${item.size?` · ${(item.size/1_000_000).toFixed(1)} MB`:''}`;
+          downloads.append(link);
+          const checksum = document.createElement('p');
+          checksum.className = 'card-note release-checksum';
+          checksum.textContent = `${item.platform} SHA-256: ${item.sha256}`;
+          checksums.append(checksum);
+        }
+      }).catch(() => {
+        document.getElementById('release-status')!.textContent = 'Installer status is unavailable. Please check again later.';
+      });
+    </script>
+    <style>
+      .companion-page{max-width:820px}.companion-page [hidden]{display:none!important}.companion-page h1{font-size:28px;margin:0 0 14px}.companion-page .card{margin-top:18px}.companion-page .button-row{margin:18px 0}.companion-page #release-checksums{margin:18px 0;padding-top:12px;border-top:1px solid #ffffff21}.companion-page .release-checksum{margin:8px 0;overflow-wrap:anywhere;font-family:monospace;line-height:1.5}.companion-page #mac-install-steps,.companion-page #windows-install-steps{margin:18px 0}.companion-page #release-checksum-help{margin-top:18px}
+    </style>
+  </body>
+</html>

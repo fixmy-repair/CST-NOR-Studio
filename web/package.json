@@ -1,0 +1,34 @@
+{
+  "name": "cst-nor-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && node scripts/finalize-sw.mjs",
+    "check": "astro check && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astrojs/react": "7.1.9",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.4.13",
+    "jose": "6.3.1",
+    "lucide-react": "1.83.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/node": "22.15.30",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "@types/w3c-web-usb": "1.0.14",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.0"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  }
+}

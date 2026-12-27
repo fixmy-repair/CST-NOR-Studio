@@ -1,0 +1,13 @@
+.uart-pad-map { margin: 12px 0; font-size: 13px; line-height: 1.5; }
+.uart-pad-map summary { color: #8fc0ff; cursor: pointer; }
+.uart-pad-map small { display: block; margin-top: 8px; color: #becde1; font-size: 12px; }
+.uart-pad-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; max-width: 400px; margin: 12px 0; }
+.uart-pad-grid button {
+  padding: 7px 0; border: 1px solid #425571; border-radius: 8px; background: #101d2e;
+  font: 11px/1.5 system-ui, sans-serif; color: #bacedf; cursor: pointer;
+}
+.uart-pad-grid strong { display: block; font: bold 12px/1.5 monospace; }
+.uart-pad-grid button[data-service=true] { background: #183558; color: #acd9ff; border-color: #609fda; }
+.uart-pad-grid button[aria-pressed=true] { background: #ffd183; color: #152337; border-color: #ffd183; }
+.uart-pad-grid button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+.uart-pad-map output { font: 12px/1.5 monospace; color: #ffd183; overflow-wrap: anywhere; }

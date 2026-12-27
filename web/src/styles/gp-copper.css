@@ -1,0 +1,13 @@
+.gp-copper { max-width: 340px; margin-block: 6px; min-width: 0; white-space: normal; overflow-wrap: anywhere; font: 12px/1.45 system-ui, sans-serif; }
+.gp-copper summary { color: #8fc0ff; cursor: pointer; }
+.gp-copper small { display: block; margin: 6px 0; color: #b7c6db; font-size: 11px; }
+.gp-copper button { min-width: 0; color: #deeafa; background: #14253c; font: 11px/1.22 system-ui, sans-serif; padding: 2px; border: 1px solid #425571; border-radius: 6px; cursor: pointer; }
+.gp-copper button[aria-pressed=true] { border-color: #ffd183; background: #ffd183; color: #101827; }
+.gp-copper button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+.gp-signals { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 9px 0; }
+.gp-signals button { min-height: 32px; }
+.gp-network { display: grid; grid-template-columns: 44% minmax(0,1fr); grid-template-rows: repeat(6, 44px); margin-block: 6px; }
+.gp-network svg { grid-row: 1 / -1; width: 100%; height: 100%; }
+.gp-network button { margin-block: 2px; }
+.gp-network button span { display: block; font-size: 10px; opacity: .82; }
+.gp-copper output { color: #ffd183; display: block; min-height: 3em; font: 12px/1.5 monospace; }

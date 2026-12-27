@@ -1,0 +1,13 @@
+.pcie-links { width: 100%; max-width: 340px; min-width: 0; margin-block: 6px; font: 12px/1.45 system-ui, sans-serif; white-space: normal; overflow-wrap: anywhere; }
+.pcie-links summary { color: #8fc0ff; cursor: pointer; }
+.pcie-links small { display: block; margin: 6px 0; color: #b7c6db; font-size: 11px; }
+.pcie-links select { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px; border-radius: 6px; border: 1px solid #526786; color: #deeafa; background: #14253c; font: 12px/1.4 ui-monospace, monospace; }
+.pcie-path { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; font-size: 11px; text-align: center; }
+.pcie-path span { padding: 6px 2px; border-radius: 6px; background: #14253c; color: #b7c6db; }
+.pcie-path b { display: block; color: #deebff; font-size: 12px; }
+.pcie-path span:last-child { grid-area: 1 / 2; color: #ffd183; background: transparent; }
+.pcie-sample { margin-top: 10px; border-top: 1px solid #34465f; padding-top: 8px; }
+.pcie-sample label { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin: 5px 0; color: #cddcf3; }
+.pcie-sample input { min-width: 0; width: 11ch; font: 12px/1.5 ui-monospace, monospace; color: #eef6ff; background: #14253c; border: 1px solid #526786; border-radius: 5px; padding: 4px; }
+.pcie-sample output span { display: block; color: #b7e5f3; margin: 4px 0; }
+.pcie-sample button { color: #8fc0ff; border: 0; background: transparent; padding: 4px 0; cursor: pointer; font-size: inherit; }

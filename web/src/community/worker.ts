@@ -1,0 +1,197 @@
+import { recordKinds, type CommunityCase, type CommunityRecord } from './contract';
+
+interface Statement {
+  bind(...values: (string | number | null)[]): Statement;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
+  run(): Promise<{ meta: { changes: number } }>;
+}
+
+export interface CommunityEnvironment {
+  COMMUNITY_DB?: { withSession(constraint: 'first-primary'): { prepare(sql: string): Statement } };
+  COMMUNITY_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+}
+
+const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.created_at AS createdAt';
+const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
+const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+const maxBody = 16_384;
+const pageSize = 30;
+
+class CommunityError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+function response(data: unknown, status = 200, headers?: HeadersInit) {
+  const result = new Headers(headers);
+  result.set('Cache-Control', 'no-store');
+  result.set('X-Content-Type-Options', 'nosniff');
+  return Response.json(data, { status, headers: result });
+}
+
+function voterCookie(request: Request) {
+  const voter = request.headers.get('Cookie')?.split(';').map(value => value.trim())
+    .find(value => value.startsWith('cst_voter='))?.slice('cst_voter='.length);
+  return voter && uuidPattern.test(voter) ? voter : null;
+}
+
+async function readInput(request: Request): Promise<Record<string, unknown>> {
+  if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') ?? '')) {
+    throw new CommunityError('Expected JSON.', 415);
+  }
+  if (Number(request.headers.get('Content-Length')) > maxBody) throw new CommunityError('The submission is too long.', 413);
+  const reader = request.body?.getReader();
+  if (!reader) throw new CommunityError('The submission is empty.');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let text = '';
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.length;
+      if (size > maxBody) throw new CommunityError('The submission is too long.', 413);
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    const data: unknown = JSON.parse(text + decoder.decode());
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CommunityError('Expected a submission object.');
+    return data as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof CommunityError) throw error;
+    throw new CommunityError('The submission could not be read.');
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function field(data: Record<string, unknown>, key: string, limit: number, required = false) {
+  const value = Object.hasOwn(data, key) ? data[key] : '';
+  if (typeof value !== 'string' || value.length > limit || (required && !value.trim()) || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(value)) {
+    throw new CommunityError(`Check the ${key} field.`);
+  }
+  return value.trim();
+}
+
+function markdownSource(value: string) {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (url.origin === 'https://github.com' && !url.username && !url.password && !url.search
+      && /^\/[\w.-]+\/[\w.-]+\/blob\/[^/]+\/.+\.md$/i.test(url.pathname)
+      && (!url.hash || /^#[-\w]+$/.test(url.hash))) return url.href;
+  } catch { /* report invalid source below */ }
+  throw new CommunityError('Use a GitHub link to a Markdown file.');
+}
+
+export async function communityRequest(request: Request, env: CommunityEnvironment) {
+  const { searchParams, origin } = new URL(request.url);
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    return response({ error: 'Expected GET or POST.' }, 405, { Allow: 'GET, POST' });
+  }
+  if (request.method === 'POST' && request.headers.get('Origin') !== origin) {
+    return response({ error: 'Submit from this site.' }, 403);
+  }
+  if (!env.COMMUNITY_DB) return response({ error: 'Community research is unavailable.' }, 503);
+  const db = env.COMMUNITY_DB.withSession('first-primary');
+  const voter = voterCookie(request);
+  try {
+    if (request.method === 'GET') {
+      const offset = Number(searchParams.get('offset') ?? '0');
+      if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
+      const id = searchParams.get('case');
+      if (id !== null) {
+        if (!uuidPattern.test(id)) throw new CommunityError('Case not found.', 404);
+        const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
+          .bind(id).first<CommunityCase>();
+        if (!found) throw new CommunityError('Case not found.', 404);
+        const { results } = await db.prepare(`
+          SELECT r.id, r.kind, r.title, r.notes, r.code, r.source, related.id AS relatedId,
+            related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
+            (SELECT COUNT(*) FROM community_repair_votes WHERE record_id = r.id) AS votes,
+            EXISTS(SELECT 1 FROM community_repair_votes WHERE record_id = r.id AND voter = ?) AS voted
+          FROM community_records r LEFT JOIN community_records related ON related.id = r.related_id AND related.hidden = 0
+          WHERE r.case_id = ? AND r.hidden = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
+        `).bind(voter, id, pageSize + 1, offset).all<CommunityRecord>();
+        const diagnosis = await db.prepare(`
+          SELECT title, notes FROM community_records WHERE case_id = ? AND kind = 'diagnosis' AND hidden = 0
+          ORDER BY created_at DESC, id DESC LIMIT 1
+        `).bind(id).first();
+        return response({ case: found, diagnosis, records: results.slice(0, pageSize), more: results.length > pageSize });
+      }
+      const term = (searchParams.get('q') ?? '').trim().slice(0, 120);
+      const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
+      const { results } = await db.prepare(`
+        SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.hidden = 0 AND
+        (? = '' OR c.title LIKE ? ESCAPE '\\' OR c.board LIKE ? ESCAPE '\\' OR c.model LIKE ? ESCAPE '\\'
+        OR EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND r.code = ? COLLATE NOCASE))
+        ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?
+      `).bind(term, like, like, like, term.replace(/^0x/i, ''), pageSize + 1, offset).all<CommunityCase>();
+      const counts = await db.prepare(`
+        SELECT (SELECT COUNT(*) FROM community_cases WHERE hidden = 0) AS cases, COUNT(*) AS records,
+          COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs, COUNT(*) FILTER(WHERE r.source <> '') AS backed
+        FROM community_records r JOIN community_cases c ON c.id = r.case_id
+        WHERE r.hidden = 0 AND c.hidden = 0
+      `).first();
+      return response({ cases: results.slice(0, pageSize), counts, more: results.length > pageSize });
+    }
+
+    const data = await readInput(request);
+    const action = field(data, 'action', 16, true);
+    if (action !== 'case' && action !== 'record' && action !== 'vote') throw new CommunityError('Unknown submission.');
+    const client = request.headers.get('CF-Connecting-IP') ?? 'loopback';
+    if (!env.COMMUNITY_LIMIT) throw new CommunityError('Submissions are unavailable.', 503);
+    if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
+      return response({ error: 'Too many submissions. Try again in a minute.' }, 429, { 'Retry-After': '60' });
+    }
+    const id = crypto.randomUUID();
+    const time = new Date().toISOString();
+    if (action === 'case') {
+      await db.prepare('INSERT INTO community_cases(id,title,board,model,symptoms,created_at) VALUES (?,?,?,?,?,?)')
+        .bind(id, field(data, 'title', 160, true), field(data, 'board', 48),
+          field(data, 'model', 48), field(data, 'symptoms', 2500, true), time).run();
+      return response({ id }, 201);
+    }
+    if (action === 'record') {
+      const caseId = field(data, 'caseId', 36, true);
+      const kind = field(data, 'kind', 16, true);
+      if (!uuidPattern.test(caseId) || !Object.hasOwn(recordKinds, kind)) throw new CommunityError('Check the case and record type.');
+      const code = field(data, 'code', 10).replace(/^0x/i, '').toUpperCase();
+      if (code && !/^[\dA-F]{8}$/.test(code)) throw new CommunityError('Enter an eight-digit error code.');
+      const relatedId = field(data, 'relatedId', 36);
+      const relation = field(data, 'relation', 16);
+      if (relatedId ? !uuidPattern.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
+        throw new CommunityError('Check the evidence relationship.');
+      }
+      const result = await db.prepare(`
+        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at)
+        SELECT ?,c.id,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
+      `).bind(id, kind, field(data, 'title', 160, true), field(data, 'notes', 3500, true), code,
+        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, caseId,
+        relatedId || null, relatedId || null).run();
+      if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
+      return response({ id }, 201);
+    }
+
+    const recordId = field(data, 'recordId', 36, true);
+    if (!uuidPattern.test(recordId) || typeof data.voted !== 'boolean') throw new CommunityError('Check the repair vote.');
+    const repair = await db.prepare(`
+      SELECT r.id FROM community_records r JOIN community_cases c ON c.id = r.case_id
+      WHERE r.id = ? AND r.kind = 'repair' AND r.hidden = 0 AND c.hidden = 0
+    `).bind(recordId).first();
+    if (!repair) throw new CommunityError('Repair not found.', 404);
+    const key = voter ?? crypto.randomUUID();
+    if (data.voted) {
+      await db.prepare('INSERT INTO community_repair_votes(record_id,voter) VALUES (?,?) ON CONFLICT DO NOTHING').bind(recordId, key).run();
+    } else if (voter) {
+      await db.prepare('DELETE FROM community_repair_votes WHERE record_id = ? AND voter = ?').bind(recordId, key).run();
+    }
+    const total = await db.prepare('SELECT COUNT(*) AS votes FROM community_repair_votes WHERE record_id = ?')
+      .bind(recordId).first<{ votes: number }>();
+    const cookie = voter ? undefined : { 'Set-Cookie': `cst_voter=${key}; Path=/__cst/community; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict` };
+    return response({ voted: data.voted, votes: total?.votes ?? 0 }, 200, cookie);
+  } catch (error) {
+    if (error instanceof CommunityError) return response({ error: error.message }, error.status);
+    return response({ error: 'Community research is temporarily unavailable.' }, 503);
+  }
+}

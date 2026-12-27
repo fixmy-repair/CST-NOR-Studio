@@ -1,0 +1,17 @@
+{
+  "maxQueryLength": 160,
+  "resultsPerKind": 15,
+  "scopes": {
+    "all": "All research",
+    "case": "Console cases",
+    "reference": "Firmware references",
+    "entry": "Observations and outcomes",
+    "component": "Components",
+    "hardware": "Board mappings",
+    "error": "ErrorManager definitions",
+    "nor_field": "NOR and NVS fields",
+    "firmware": "EMC firmware images",
+    "psq": "PSQ callbacks",
+    "replay": "Replay findings"
+  }
+}

@@ -1,0 +1,29 @@
+---
+import changelog from '../../CHANGELOG.md?raw';
+import '../styles/global.css';
+
+const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const inline = (value: string) => escape(value).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>').replace(/`([^`]+)`/g, '<code>$1</code>');
+const pieces: string[] = [];
+let inList = false;
+for (const raw of changelog.split(/\r?\n/)) {
+  const line = raw.trim();
+  if (!line || /^\[[^\]]+\]:/.test(line)) continue;
+  if (line.startsWith('- ')) {
+    if (!inList) { pieces.push('<ul>'); inList = true; }
+    pieces.push(`<li>${inline(line.slice(2))}</li>`);
+    continue;
+  }
+  if (inList) { pieces.push('</ul>'); inList = false; }
+  const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+  if (heading) {
+    const level = heading[1].length;
+    pieces.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+  } else pieces.push(`<p>${inline(line)}</p>`);
+}
+if (inList) pieces.push('</ul>');
+const html = pieces.join('');
+---
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><meta name="theme-color" content="#090e19"/><title>Changelog — C.S.T. NOR Studio</title></head><body><div class="app-shell"><header class="app-header"><div class="brand"><div class="brand-mark">C.S.T.</div><div><strong>C.S.T. <span>NOR Studio</span></strong><small>Console Service Tool · PS5 NOR</small></div></div><a class="button" href="/">Back to workbench</a></header><main class="main-area"><div class="page-heading"><div><p class="eyebrow">PROJECT / HISTORY</p><h1>Changelog</h1><p>Changes and known validation boundaries for the public web app.</p></div></div><article class="card changelog" set:html={html} /></main></div></body></html>
+<style>.brand-mark{font-size:11px;font-weight:800}.changelog{max-width:900px;line-height:1.7;color:#bacbdd}.changelog :global(h1){font-size:25px;color:#f0f5fd;margin:0 0 10px}.changelog :global(h2){font-size:19px;color:#e6f3ff;border-top:1px solid #34485d;padding-top:25px;margin-top:26px}.changelog :global(h3){font-size:13px;color:#8bc9ee;text-transform:uppercase;letter-spacing:.09em;margin:21px 0 8px}.changelog :global(p),.changelog :global(li){font-size:13px}.changelog :global(li){margin:7px 0}.changelog :global(ul){padding-left:23px}.changelog :global(a){color:#8fd1fb}.changelog :global(code){color:#a9d9f6}</style>

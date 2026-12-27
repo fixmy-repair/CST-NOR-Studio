@@ -1,0 +1,50 @@
+{
+  "name": "cst-nor-studio-local",
+  "compatibility_date": "2026-11-28",
+  "main": "./src/worker.ts",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/companion/releases.json",
+      "/companion/download/*",
+      "/__cst/community"
+    ],
+    "not_found_handling": "single-page-application"
+  },
+  "r2_buckets": [
+    {
+      "binding": "COMPANION_RELEASES",
+      "bucket_name": "cst-nor-studio-local"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "COMMUNITY_DB",
+      "database_name": "cst-nor-studio-local",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations/community"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "COMMUNITY_LIMIT",
+      "namespace_id": "487160913",
+      "simple": {
+        "limit": 12,
+        "period": 60
+      }
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "pageSize": 18,
+  "historySize": 30,
+  "referenceSize": 12,
+  "history": "SELECT id, previous, active, action, recorded_at AS recordedAt FROM research_sync_history ORDER BY id DESC LIMIT ?",
+  "previous": "SELECT previous FROM research_sync_history WHERE active=? ORDER BY id DESC LIMIT 1",
+  "manifest": "SELECT manifest FROM research_snapshots WHERE sha256=?",
+  "placements": "SELECT kind,entity_key,revision FROM research_snapshot_entries WHERE snapshot=? ORDER BY kind,entity_key",
+  "staged": [
+    "SELECT snapshot.sha256, (SELECT count(*) FROM research_snapshot_entries AS entry WHERE entry.snapshot=snapshot.sha256) AS indexed,",
+    "  (SELECT coalesce(sum(value),0) FROM json_each(snapshot.manifest,'$.counts')) AS expected",
+    "FROM research_snapshots AS snapshot WHERE NOT EXISTS (SELECT 1 FROM research_sync_history WHERE active=snapshot.sha256)",
+    "ORDER BY snapshot.sha256 LIMIT ?"
+  ],
+  "unresolvedCount": "SELECT count(*) AS total FROM evidence_links WHERE snapshot=? AND target_kind IS NULL",
+  "unresolved": [
+    "SELECT link.entry_id AS entryId, link.relation, link.ordinal, link.source_value AS sourceValue, item.parent_id AS caseId,",
+    "  json_extract(item_body.body,'$.title') AS entryTitle, json_extract(parent_body.body,'$.title') AS caseTitle",
+    "FROM evidence_links AS link JOIN snapshot_records AS item ON (item.snapshot,item.kind,item.source_id)=(link.snapshot,link.entry_kind,link.entry_id)",
+    "JOIN snapshot_records AS parent ON (parent.snapshot,parent.kind,parent.source_id)=(item.snapshot,item.parent_kind,item.parent_id)",
+    "JOIN record_revisions AS item_body ON (item_body.kind,item_body.source_id,item_body.revision)=(item.kind,item.source_id,item.revision)",
+    "JOIN record_revisions AS parent_body ON (parent_body.kind,parent_body.source_id,parent_body.revision)=(parent.kind,parent.source_id,parent.revision)",
+    "WHERE link.snapshot=? AND link.target_kind IS NULL ORDER BY parent.ordinal,item.ordinal,link.relation,link.ordinal LIMIT ?"
+  ],
+  "difference": [
+    "WITH prior AS (SELECT kind,entity_key,revision FROM research_snapshot_entries WHERE snapshot=?),",
+    "later AS (SELECT kind,entity_key,revision FROM research_snapshot_entries WHERE snapshot=?),",
+    "changes AS (",
+    "  SELECT later.kind,later.entity_key,prior.revision AS beforeRevision,later.revision AS afterRevision,",
+    "    CASE WHEN prior.revision IS NULL THEN 'added' WHEN prior.revision=later.revision THEN 'unchanged' ELSE 'changed' END AS change",
+    "  FROM later LEFT JOIN prior USING(kind,entity_key)",
+    "  UNION ALL SELECT prior.kind,prior.entity_key,prior.revision,NULL,'removed' FROM prior LEFT JOIN later USING(kind,entity_key)",
+    "  WHERE later.revision IS NULL",
+    ")"
+  ],
+  "differenceTotals": "SELECT kind,change,count(*) AS total FROM changes GROUP BY kind,change ORDER BY kind,change",
+  "differencePage": [
+    "SELECT changes.kind,changes.entity_key AS id,changes.change,changes.beforeRevision,changes.afterRevision,",
+    "  before_row.document AS beforeDocument,after_row.document AS afterDocument",
+    "FROM (SELECT * FROM changes WHERE change<>'unchanged' ORDER BY kind,entity_key LIMIT ? OFFSET ?) AS changes",
+    "LEFT JOIN research_revisions AS before_row ON (before_row.kind,before_row.entity_key,before_row.revision)=(changes.kind,changes.entity_key,changes.beforeRevision)",
+    "LEFT JOIN research_revisions AS after_row ON (after_row.kind,after_row.entity_key,after_row.revision)=(changes.kind,changes.entity_key,changes.afterRevision)",
+    "ORDER BY changes.kind,changes.entity_key"
+  ],
+  "document": "SELECT document FROM research_revisions WHERE kind=? AND entity_key=? AND revision=?"
+}

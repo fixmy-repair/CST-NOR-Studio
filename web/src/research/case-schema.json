@@ -1,0 +1,34 @@
+{
+  "maxRequestBytes": 1048576,
+  "caseBackupMaxBytes": 1999871,
+  "sharedArtifactMaxBytes": 33554432,
+  "caseLimits": { "title": 200, "model": 100, "edm": 100, "edition": 100, "status": 100, "symptoms": 24000, "boardNotes": 24000 },
+  "templateLimits": { "name": 200, "symptoms": 24000, "boardNotes": 24000 },
+  "evidenceLimits": {
+    "title": 200, "kind": 40, "classification": 40, "notes": 24000, "raw": 500000,
+    "code": 12, "sequence": 8, "firmware": 100, "power": 1024, "upcause": 1024, "devPm": 1024,
+    "apu": 100, "ambient": 100, "component": 200, "location": 200, "outcome": 12000, "supersedes": 128
+  },
+  "classifications": [
+    "Source-confirmed", "Disassembly-derived", "Offline replay verified", "Bench verified", "Community reported",
+    "Hypothesized", "Contradicted", "Unresolved", "Superseded"
+  ],
+  "entryKinds": ["UART / EMC", "Measurement", "Evidence", "Repair", "Validation", "Hypothesis", "Diagnosis"],
+  "artifactKinds": ["Original NOR", "Donor NOR", "Modified NOR", "NOR readback", "Firmware", "UART log", "EMC log", "Disassembly", "Boardview", "Research output"],
+  "norArtifactKinds": ["Original NOR", "Donor NOR", "Modified NOR", "NOR readback"],
+  "artifactTextLimits": { "filename": 255, "source": 1200 },
+  "evidenceRelationships": {
+    "maxPerEntry": 12,
+    "relations": {
+      "supports": { "outgoing": "Supports", "incoming": "Supported by" },
+      "contradicts": { "outgoing": "Contradicts", "incoming": "Contradicted by" }
+    }
+  },
+  "diagnosticCapture": {
+    "norBanks": ["Primary/A", "Alternate/B"],
+    "norRecordBytes": 32,
+    "norSlotCount": 64,
+    "nvsLength": 24320,
+    "uartIndexCount": 64
+  }
+}

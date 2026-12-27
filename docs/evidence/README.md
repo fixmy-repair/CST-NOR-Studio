@@ -1,0 +1,8 @@
+# PS5 repair evidence
+
+These notes document the observations behind selected entries in [C.S.T. NOR Studio](https://cst-nor-studio.newmecha.workers.dev/#research).
+
+- [808710xx flash controller diagnostic family](808710xx.md)
+- [HDMI configuration and EMCAREA checksums](hdmi-profile.md)
+
+A public case can reference a GitHub Markdown file. Link to the file at a specific commit when citing evidence that needs to stay reproducible. Include the board revision, firmware build, observed behavior, and what was verified. Remove console identifiers and customer information before posting.
