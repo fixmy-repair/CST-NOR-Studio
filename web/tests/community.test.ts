@@ -280,6 +280,33 @@ it('opens the actual timeline page for an evidence permalink and checks case mem
   expect((await get(`?case=${caseId}&record=${target}`)).status).toBe(404);
 });
 
+it('compares visible current bench readings without requiring a shared diagnostic', async () => {
+  const newCase = async (title: string) => (await (await post({ action: 'case', title, symptoms: 'Fixture' })).json()).id;
+  const left = await newCase('Bench left');
+  const right = await newCase('Bench right');
+  const outside = await newCase('Other case');
+  const reading = { point: 'Standby current', value: '238.00', unit: 'mA', conditions: 'Cold start', approximate: true };
+  const note = async (caseId: string, title: string, measurements: unknown[], notes = '') => (await (await post({
+    action: 'record', kind: 'measurement', caseId, title, notes, measurements,
+  })).json()).id;
+  const kept = await note(left, 'Current bench data', [reading]);
+  const superseded = await note(left, 'Earlier bench data', [{ ...reading, value: '10' }]);
+  const hidden = await note(right, 'Hidden measurement', [reading]);
+  const other = await note(right, 'Second test', [{ ...reading, value: '0.238', unit: 'A', conditions: 'After reboot' }]);
+  await note(right, 'Archived bench prose', [], 'Time readings were unavailable.');
+  await note(outside, 'Unrelated measurement', [reading]);
+  sqlite.prepare('UPDATE community_records SET hidden=1 WHERE id=?').run(hidden);
+  sqlite.prepare("INSERT INTO community_archived_links (record_id,target_id,relation) VALUES (?,?,'supersedes')").run(kept, superseded);
+  const response = await get(`?compare=${left}&with=${right}&match=pair`);
+  expect(response.status).toBe(200);
+  const result = await response.json();
+  expect(result.shared).toEqual([]);
+  expect(result.bench).toEqual([
+    { more: false, records: [expect.objectContaining({ id: kept, measurements: [reading] })] },
+    { more: false, records: [expect.objectContaining({ id: other, measurements: [{ ...reading, value: '0.238', unit: 'A', conditions: 'After reboot' }] })] },
+  ]);
+});
+
 it('discovers repair outcomes through same-case evidence and preserves later validation separately', async () => {
   const { id: left } = await (await post({ action: 'case', title: 'Repair investigation', board: 'EDM-010', symptoms: 'Fixture' })).json();
   const { id: right } = await (await post({ action: 'case', title: 'Unrelated case', symptoms: 'Fixture' })).json();

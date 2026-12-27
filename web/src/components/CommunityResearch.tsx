@@ -5,6 +5,7 @@ import { communityCaseLink, communityComparisonLink, communityPageSize, comparis
   type CommunityOverview, type CommunityRecord, type ComparisonMode, type ComparisonRecord, type ComparisonSelection, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
+import BenchComparison from './BenchComparison';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
 import type { CaseTemplate } from '../research/case-templates';
 
@@ -380,5 +381,8 @@ function CompareCases({ cases, initial }: { cases: CommunityCase[]; initial?: Co
           </ul> : <p>No matches for this comparison.</p>}
       {comparison && <PageControls page={page} more={comparison.more} turn={setPage}/>}
     </section>}
+    {comparison?.bench && <BenchComparison key={`${left}:${right}`} bench={comparison.bench}
+      titles={[comparison.cases[0].title, comparison.cases[1].title]}
+      recordLink={(side, record) => <a href={communityCaseLink(comparison.cases[side].id, record.id)} className="text-button">{record.title || 'Measurement record'}</a>}/>}
   </>;
 }

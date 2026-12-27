@@ -1,5 +1,6 @@
 import type { MeasurementReading } from '../research/measurement';
 import type { RepairResult } from '../research/repair-validation';
+import type { BenchComparisonData } from '../research/bench-comparison';
 
 export { repairResults, type RepairResult } from '../research/repair-validation';
 
@@ -160,6 +161,7 @@ export type ComparisonRecord = Pick<CommunityRecord,
 
 export interface CommunityComparison {
   cases: [CommunityCase, CommunityCase];
+  bench: BenchComparisonData;
   shared: {
     code: string;
     sequence: string;

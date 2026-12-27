@@ -4,6 +4,7 @@ import {
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
 import { validateMeasurementReadings } from '../research/measurement';
+import { benchRecordLimit, readBenchCase, type StoredBenchRecord } from '../research/bench-comparison';
 
 interface Statement {
   bind(...values: (string | number | null)[]): Statement;
@@ -246,6 +247,16 @@ async function repairSearch(db: CommunitySession, params: URLSearchParams, offse
 
 const comparisonRank: Record<ComparisonMode, number> = { all: -1, pair: 0, code: 1, sequence: 2 };
 
+async function caseBenchReadings(db: CommunitySession, caseId: string) {
+  const { results } = await db.prepare(`SELECT r.id, r.title, r.classification, r.created_at AS at, r.code, r.sequence,
+      r.source, r.measurements FROM community_records r
+    WHERE r.case_id = ? AND r.hidden = 0 AND r.kind = 'measurement' AND json_array_length(r.measurements) > 0
+      AND NOT ${superseded}
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ?`)
+    .bind(caseId, benchRecordLimit + 1).all<StoredBenchRecord>();
+  return readBenchCase(results);
+}
+
 async function compareEvidence(db: CommunitySession, left: string, right: string | null, mode: string, offset: number): Promise<CommunityComparison> {
   if (!communityId.test(left) || !right || !communityId.test(right) || left === right) {
     throw new CommunityError('Choose two different cases to compare.');
@@ -256,7 +267,7 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
     WHERE c.id IN (?, ?) AND c.hidden = 0 ORDER BY (c.id = ?) DESC`).bind(left, right, left).all<CommunityCase>();
   if (cases.length !== 2) throw new CommunityError('A case is unavailable.', 404);
 
-  const { results } = await db.prepare(`
+  const [diagnostics, leftBench, rightBench] = await Promise.all([db.prepare(`
     WITH observed AS (
       SELECT r.id, r.case_id, r.code, r.sequence, r.created_at, r.title, r.source, r.classification, r.repair_result AS result,
         CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, ${superseded} AS superseded
@@ -288,8 +299,11 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
       AND (h.sequence = '' OR o.sequence = h.sequence) ORDER BY o.superseded, (o.kind = 'log') DESC, o.created_at DESC, o.id DESC LIMIT 1)
     ORDER BY h.priority, h.code, h.sequence
   `).bind(left, right, rank, rank, pageSize + 1, offset, left, right)
-    .all<{ code: string; sequence: string; leftRecord: string; rightRecord: string; leftEvidence: string; rightEvidence: string }>();
-  return { cases: [cases[0], cases[1]], more: results.length > pageSize,
+    .all<{ code: string; sequence: string; leftRecord: string; rightRecord: string; leftEvidence: string; rightEvidence: string }>(),
+    caseBenchReadings(db, left), caseBenchReadings(db, right),
+  ]);
+  const { results } = diagnostics;
+  return { cases: [cases[0], cases[1]], bench: [leftBench, rightBench], more: results.length > pageSize,
     shared: results.slice(0, pageSize).map(({ leftEvidence, rightEvidence, ...row }) => ({
       ...row, leftEvidence: JSON.parse(leftEvidence), rightEvidence: JSON.parse(rightEvidence),
     })),
