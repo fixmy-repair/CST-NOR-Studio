@@ -1,5 +1,5 @@
 import {
-  codeRange, communityId, communityPageSize, comparisonModes, recordedBoard, recordedCode,
+  codeRange, communityCaseStatuses, communityId, communityPageSize, comparisonModes, recordedBoard, recordedCode,
   recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
@@ -25,6 +25,7 @@ const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.i
 const maxBody = 16_384;
 const pageSize = communityPageSize;
 const boardMatches = "UPPER(REPLACE(REPLACE(TRIM(c.board), ' ', ''), '-', '')) = ?";
+const lastDiagnostic = "FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code <> '' OR r.sequence <> '') ORDER BY r.created_at DESC, r.id DESC LIMIT 1";
 
 class CommunityError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -328,12 +329,17 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'status') {
+        await db.prepare('SELECT id FROM community_cases LIMIT 1').first();
+        return response({ connected: true });
+      }
       const left = searchParams.get('compare');
       if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with'), searchParams.get('match') ?? 'all', offset));
       const id = searchParams.get('case');
       if (id !== null) {
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
-        const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount},
+        const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount}, c.edition, c.board_notes AS boardNotes,
+          (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence,
           (SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
             ORDER BY instr(source,'https://github.com/fixmy-repair/CST-NOR-Studio/blob/') <> 1, created_at, id LIMIT 1) AS evidence
           FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
@@ -387,23 +393,36 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         }));
         return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
       }
-      const term = (searchParams.get('q') ?? '').trim().slice(0, 120);
-      const code = recordedCode(term);
-      const sequence = recordedSequence(term);
-      const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
+      const term = (searchParams.get('q') ?? '').trim().slice(0, 120).toLowerCase();
+      const { conditions, values } = diagnosticFilter(searchParams);
+      const board = boardFilter(searchParams);
+      const status = searchParams.get('status');
+      if (status && !communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
+      const queryRecordMatch = `EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND
+        (instr(lower(r.title), ?) OR instr(lower(r.notes), ?) OR r.code = NULLIF(?, '') OR r.sequence = NULLIF(?, '')))`;
+      const searchCaseMatch = `(? = '' OR instr(lower(c.title), ?) OR instr(lower(c.board), ?)
+        OR instr(lower(c.model), ?) OR instr(lower(c.symptoms), ?) OR instr(lower(c.board_notes), ?) OR ${queryRecordMatch})`;
+      const query = [term, term, term, term, term, term, term, term, recordedCode(term), recordedSequence(term)];
       const { results } = await db.prepare(`
-        SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.hidden = 0 AND
-        (? = '' OR c.title LIKE ? ESCAPE '\\' OR c.board LIKE ? ESCAPE '\\' OR c.model LIKE ? ESCAPE '\\'
-        OR EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code = ? OR r.sequence = ?)))
+        SELECT ${caseColumns}, ${recordCount}, COUNT(*) OVER() AS matching,
+          (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence
+        FROM community_cases c WHERE c.hidden = 0 AND ${searchCaseMatch}
+        ${board ? `AND ${boardMatches}` : ''}
+        ${status ? 'AND c.status = ?' : ''}
+        ${conditions.length ? `AND EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND ${conditions.join(' AND ')})` : ''}
         ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?
-      `).bind(term, like, like, like, code, sequence, pageSize + 1, offset).all<CommunityCase>();
+      `).bind(...query, ...(board ? [board] : []), ...(status ? [status] : []), ...values, pageSize + 1, offset)
+        .all<CommunityCase & { matching: number }>();
       const counts = await db.prepare(`
         SELECT (SELECT COUNT(*) FROM community_cases WHERE hidden = 0) AS cases, COUNT(*) AS records,
           COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs, COUNT(*) FILTER(WHERE r.source <> '') AS backed
         FROM community_records r JOIN community_cases c ON c.id = r.case_id
         WHERE r.hidden = 0 AND c.hidden = 0
       `).first();
-      return response({ cases: results.slice(0, pageSize), counts, more: results.length > pageSize });
+      const matching = results[0]?.matching ?? 0;
+      const cases = results.slice(0, pageSize).map(({ matching: _matching, ...item }) => item);
+      const extras = searchParams.get('view') === 'overview' ? await overviewDetails(db) : {};
+      return response({ cases, counts, matching, more: results.length > pageSize, ...extras });
     }
 
     const data = await readInput(request);
@@ -417,8 +436,11 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
     if (action === 'case') {
+      const status = field(data, 'status', 24) || 'Open';
+      if (!communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
       const payload = { title: field(data, 'title', 160, true), board: field(data, 'board', 48),
         model: field(data, 'model', 48), symptoms: field(data, 'symptoms', 2500, true),
+        status, edition: field(data, 'edition', 48), boardNotes: field(data, 'boardNotes', 2500),
         source: markdownSource(field(data, 'source', 640)) };
       await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)")
         .bind(id, JSON.stringify(payload), time).run();
@@ -482,4 +504,16 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     if (error instanceof CommunityError) return response({ error: error.message }, error.status);
     return response({ error: 'Community research is temporarily unavailable.' }, 503);
   }
+}
+
+async function overviewDetails(db: CommunitySession) {
+  const [caseStatusCounts, recent] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) FILTER(WHERE status='Investigating') AS investigating,
+      COUNT(*) FILTER(WHERE status='Resolved') AS resolved FROM community_cases WHERE hidden=0`).first(),
+    db.prepare(`SELECT r.id, r.case_id AS caseId, c.title AS caseTitle, r.title,
+      CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.created_at AS createdAt
+      FROM community_records r JOIN community_cases c ON c.id=r.case_id
+      WHERE c.hidden=0 AND r.hidden=0 ORDER BY r.created_at DESC, r.id DESC LIMIT 5`).all(),
+  ]);
+  return { caseStatusCounts, recentEvidence: recent.results };
 }

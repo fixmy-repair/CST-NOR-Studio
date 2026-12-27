@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowUpRight, Check, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, Terminal, ThumbsUp } from 'lucide-react';
-import { communityCaseLink, communityComparisonLink, communityPageSize, comparisonModes, recordKinds, repairResults,
+import { communityCaseLink, communityComparisonLink, communityCaseStatuses, communityPageSize, comparisonModes, recordKinds, repairResults,
   type CommunityCase, type CommunityCaseDetail, type ArchivedEvidenceLink, type CommunityComparison,
   type CommunityOverview, type CommunityRecord, type ComparisonMode, type ComparisonRecord, type ComparisonSelection, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
@@ -8,6 +8,7 @@ import { ResearchStats } from './ResearchNavigation';
 import BenchComparison from './BenchComparison';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
 import type { CaseTemplate } from '../research/case-templates';
+import PublicNewCase from './PublicNewCase';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
 const kinds = Object.keys(recordKinds) as RecordKind[];
@@ -24,17 +25,19 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : 'The request failed.';
 }
 
-function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: string) => void }) {
+function CaseList({ entries, open, overview = false }: { entries: CommunityCase[]; open: (id: string) => void; overview?: boolean }) {
   return entries.length ? <ul className="research-dashboard-list">{entries.map(item => <li key={item.id}>
     <button type="button" className="research-dashboard-link" onClick={() => open(item.id)}>
       <span className="research-list-icon"><CircuitBoard size={18} aria-hidden="true"/></span>
-      <span><strong>{item.title}</strong><small>{[item.board, item.model, item.status, `${item.records} records`].filter(Boolean).join(' · ')}</small></span>
+      <span><strong>{item.title}</strong><small>{[item.board, item.model].filter(Boolean).join(' · ') || 'Model not recorded'}</small>
+        {item.code && <code className="research-code-chip">{item.code}</code>}{!overview && item.sequence && <code className="research-code-chip">{item.sequence}</code>}</span>
+      {item.status && <small className="research-case-status" data-status={item.status}>{item.status}</small>}
     </button>
   </li>)}</ul> : <p>No community cases found.</p>;
 }
 
 export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit,
-  seedQuery = '', onDiagnostic, onSequence, onBoard, template, initialComparison }: {
+  seedQuery = '', onDiagnostic, onSequence, onBoard, template, templates, initialComparison }: {
   section: 'overview' | 'cases' | 'compare' | 'evidence';
   caseId: string;
   recordId: string;
@@ -48,6 +51,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   onSequence: (sequence: string) => void;
   onBoard: (board: string) => void;
   template: CaseTemplate | null;
+  templates: readonly CaseTemplate[];
   initialComparison?: ComparisonSelection;
 }) {
   const [overview, setOverview] = useState<CommunityOverview | null>(null);
@@ -59,6 +63,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const recordForm = useRef<HTMLFormElement>(null);
   const [query, setQuery] = useState(seedQuery);
   const [submittedQuery, setSubmittedQuery] = useState(seedQuery);
+  const [caseFilters, setCaseFilters] = useState({ code: '', psq: '', board: '', status: '' });
+  const [appliedFilters, setAppliedFilters] = useState(caseFilters);
   const [page, setPage] = useState<number | null>(null);
   const [listPage, setListPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -71,6 +77,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const term = section === 'overview' ? '' : submittedQuery;
   const lookupQuery = selected ? new URLSearchParams({ case: selected })
     : new URLSearchParams({ q: term, offset: String((section === 'overview' ? 0 : listPage) * pageSize) });
+  if (section === 'overview') lookupQuery.set('view', 'overview');
+  if (section === 'cases' && !selected) {
+    for (const [key, value] of Object.entries(appliedFilters)) if (value.trim()) lookupQuery.set(key, value.trim());
+  }
   if (selected && page === null && recordId) lookupQuery.set('record', recordId);
   else if (selected && page) lookupQuery.set('offset', String(page * pageSize));
   const lookup = `?${lookupQuery}`;
@@ -141,45 +151,71 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   }, [focusRecord]);
   const latestDiagnosis = current?.diagnosis;
   return <>
-    {creating && <section className="card"><h2>New console case</h2>
-      <form className="research-case-form" key={template?.id} onSubmit={event => void save(event, 'case')}>
-        <p>Cases appear after review. Leave out serial numbers, MAC addresses, and customer details.</p>
-        <label>Case title <input name="title" required maxLength={160}/></label>
-        <div className="research-form-grid">
-          <label>Board revision <input name="board" placeholder="EDM-044" maxLength={48}/></label>
-          <label>Console model <input name="model" placeholder="CFI-2015" maxLength={48}/></label>
-        </div>
-        <label>Symptoms and reproduction <textarea name="symptoms" rows={4} required maxLength={2500} defaultValue={template?.symptoms}/></label>
-        <label>GitHub Markdown evidence <input name="source" type="url" maxLength={640} placeholder="Optional GitHub Markdown link"/></label>
-        {template?.boardNotes && <p>{template.boardNotes}</p>}
-        <div className="button-row">
-          <button className="button primary" disabled={working} type="submit">Submit for review</button>
-          <button className="button" disabled={working} type="button" onClick={() => setCreating(false)}>Cancel</button>
-        </div>
-      </form>
-    </section>}
-    {saveError && <p className="research-alert" role="alert">{saveError}</p>}
+    {creating && <PublicNewCase key={template?.id ?? 'new'} template={template} templates={templates} busy={working}
+      error={saveError} onSubmit={event => void save(event, 'case')} onClose={() => { setSaveError(''); setCreating(false); }}/>}
+    {saveError && !creating && <p className="research-alert" role="alert">{saveError}</p>}
     {receipt && <p className="card research-submission-receipt" role="status">Submitted for review. Reference <code>{receipt}</code></p>}
     {error && <p className="research-alert" role="alert">{error} <button className="text-button" type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {loading && <p className="muted" role="status">Loading community cases…</p>}
     {section === 'overview' && <>
       {overview && <ResearchStats items={[
         { label: 'Research cases', value: overview.counts.cases, icon: ClipboardList },
+        { label: 'Investigating', value: overview.caseStatusCounts?.investigating ?? 0, icon: FlaskConical },
+        { label: 'Resolved', value: overview.caseStatusCounts?.resolved ?? 0, icon: Check },
         { label: 'Evidence records', value: overview.counts.records, icon: Database },
-        { label: 'Reported repairs', value: overview.counts.repairs, icon: CircuitBoard },
-        { label: 'Records with sources', value: overview.counts.backed, icon: Check },
       ]}/>}
       <div className="research-dashboard-grid">
         <section className="card"><div className="card-head"><h2>Recent cases</h2>
           <button type="button" className="button" onClick={showCases}>View all cases</button></div>
-          {overview && (overview.cases.length ? <CaseList entries={overview.cases.slice(0, 5)} open={select}/>
+          {overview && (overview.cases.length ? <CaseList entries={overview.cases.slice(0, 5)} open={select} overview/>
             : <p>Start the first community case with the symptom and board revision.</p>)}
         </section>
         {toolkit}
       </div>
+      {!!overview?.recentEvidence?.length && <section className="card"><h2>Recent evidence</h2>
+        <ul className="research-dashboard-list">{overview.recentEvidence.map(item => <li key={item.id}>
+          <button type="button" className="research-dashboard-link" onClick={() => select(item.caseId, item.id)}>
+            <span className="research-list-icon"><Database size={18} aria-hidden="true"/></span>
+            <span><strong>{item.title}</strong><small>{item.caseTitle} · {recordKinds[item.kind]}</small></span>
+            <small className="research-evidence-date"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time></small>
+          </button>
+        </li>)}</ul>
+      </section>}
     </>}
-    {!selected && section !== 'overview' && <section className="card">
-      <h2>{section === 'evidence' ? 'Find evidence by console case' : section === 'compare' ? 'Compare console cases' : 'Find a console case'}</h2>
+    {!selected && section === 'cases' && <>
+      <section className="card">
+        <h2>Filter cases</h2>
+        <form className="research-case-form" onSubmit={event => { event.preventDefault(); setListPage(0); setSubmittedQuery(query.trim()); setAppliedFilters(caseFilters); }}>
+          <div className="research-case-filters">
+            <label>Search all fields <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
+            <label>Error code <input placeholder="80810001" maxLength={10} value={caseFilters.code}
+              onChange={event => setCaseFilters({ ...caseFilters, code: event.target.value })}/></label>
+            <label>Sequence <input placeholder="2039" maxLength={8} value={caseFilters.psq}
+              onChange={event => setCaseFilters({ ...caseFilters, psq: event.target.value })}/></label>
+            <label>EDM <input placeholder="EDM-044" maxLength={12} value={caseFilters.board}
+              onChange={event => setCaseFilters({ ...caseFilters, board: event.target.value })}/></label>
+            <label>Status <select value={caseFilters.status} onChange={event => setCaseFilters({ ...caseFilters, status: event.target.value })}>
+              <option value="">All statuses</option>
+              {communityCaseStatuses.map(status => <option key={status}>{status}</option>)}
+            </select></label>
+          </div>
+          <div className="button-row">
+            {overview && <span className="muted research-filter-count">{overview.matching ?? overview.counts.cases} of {overview.counts.cases} cases</span>}
+            <button type="button" className="button" onClick={() => {
+              const empty = { code: '', psq: '', board: '', status: '' };
+              setQuery(''); setSubmittedQuery(''); setCaseFilters(empty); setAppliedFilters(empty); setListPage(0);
+            }}>Clear filters</button>
+            <button type="submit" className="button">Search</button>
+          </div>
+        </form>
+      </section>
+      {overview && <section className="card"><h2>Case records</h2>
+        <CaseList entries={overview.cases} open={select}/>
+        <PageControls page={listPage} more={overview.more} turn={setListPage}/>
+      </section>}
+    </>}
+    {!selected && (section === 'evidence' || section === 'compare') && <section className="card">
+      <h2>{section === 'evidence' ? 'Find evidence by console case' : 'Compare console cases'}</h2>
       <form className="research-case-form research-inline-form" onSubmit={event => { event.preventDefault(); setListPage(0); setSubmittedQuery(query.trim()); }}>
         <label>Search case, board, model, error code, or PSQ step <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
         <button type="submit" className="button">Search</button>
@@ -192,8 +228,9 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
       <button className="button research-fit" type="button" onClick={() => select('')}><ArrowLeft size={15}/> All cases</button>
       <div className="research-dashboard-grid">
         <section className="card"><h2>{current.case.title}</h2>
-          <p className="muted">{[current.case.board, current.case.model, current.case.status].filter(Boolean).join(' · ')}</p>
+          <p className="muted">{[current.case.board, current.case.model, current.case.edition, current.case.status].filter(Boolean).join(' · ')}</p>
           <h3>Symptoms</h3><p className="community-notes">{current.case.symptoms}</p>
+          {current.case.boardNotes && <><h3>Board / component notes</h3><p className="community-notes">{current.case.boardNotes}</p></>}
           <div className="button-row">
             <a className="button" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
             {current.case.evidence && <a className="button" href={current.case.evidence} target="_blank" rel="noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
@@ -203,6 +240,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         <section className="card"><h2>Current diagnosis</h2>
           {latestDiagnosis ? <><strong>{latestDiagnosis.title}</strong><p className="community-notes">{latestDiagnosis.notes}</p></>
             : <p>No diagnosis recorded. Add a diagnosis after documenting your observations.</p>}
+          <div className="button-row">
+            {current.case.code && <button type="button" className="button" onClick={() => onDiagnostic(current.case.code!)}><code>{current.case.code}</code></button>}
+            {current.case.sequence && <button type="button" className="button" onClick={() => onSequence(current.case.sequence!)}>Seq <code>{current.case.sequence}</code></button>}
+          </div>
         </section>
       </div>
       <section className="card"><h2>Add research record</h2>

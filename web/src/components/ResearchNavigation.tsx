@@ -14,7 +14,7 @@ export interface ResearchShellActions {
 }
 
 export default function ResearchNavigation<Section extends string>({ sections, current, onChange, children, footer, disabled,
-  tools, back, action, connection, summary, title, trail, primarySectionCount }: ResearchShellActions & {
+  tools, back, action, connection, summary, title, trail, primarySectionCount, hideHeading }: ResearchShellActions & {
   sections: readonly { id: Section; label: string; icon: LucideIcon }[];
   current: Section;
   onChange: (section: Section) => void;
@@ -27,6 +27,7 @@ export default function ResearchNavigation<Section extends string>({ sections, c
   action?: ReactNode;
   connection?: string;
   primarySectionCount?: number;
+  hideHeading?: boolean;
 }) {
   const primary = sections.slice(0, primarySectionCount ?? sections.length);
   const more = sections.slice(primary.length);
@@ -37,8 +38,10 @@ export default function ResearchNavigation<Section extends string>({ sections, c
     <aside className="research-rail">
       <div className="research-rail-title">
         <span className="research-brand-icon"><CircuitBoard size={22} aria-hidden="true"/></span>
-        <span><strong>C.S.T. NOR Studio</strong><small>PS5 Research</small></span>
+        {primarySectionCount ? <span><strong>PS5 Research</strong><small>STUDIO</small></span>
+          : <span><strong>C.S.T. NOR Studio</strong><small>PS5 Research</small></span>}
       </div>
+      {primarySectionCount && <span className="research-workspace-label">Workspace</span>}
       <nav aria-label="Research sections">{primary.map(sectionLink)}</nav>
       {!!more.length && <details className="research-tools" open={more.some(item => item.id === current) || undefined}>
         <summary>Reference catalogs <ChevronDown size={16} aria-hidden="true"/></summary>
@@ -63,7 +66,7 @@ export default function ResearchNavigation<Section extends string>({ sections, c
         </div>
       </header>
       <div className="research-content">
-        <header className="research-page-heading"><h1>{title}</h1>{summary && <p>{summary}</p>}</header>
+        {!hideHeading && <header className="research-page-heading"><h1>{title}</h1>{summary && <p>{summary}</p>}</header>}
         {children}
       </div>
     </div>

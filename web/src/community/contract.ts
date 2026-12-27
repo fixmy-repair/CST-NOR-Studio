@@ -7,6 +7,7 @@ export { repairResults, type RepairResult } from '../research/repair-validation'
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 export const communityPageSize = 30;
+export const communityCaseStatuses = ['Investigating', 'Testing', 'Resolved', 'Unresolved', 'Archived', 'Open', 'Inconclusive'] as const;
 export const recordKinds = {
   log: 'UART / EMC', measurement: 'Measurement', evidence: 'Evidence',
   hypothesis: 'Hypothesis', repair: 'Repair', validation: 'Validation', diagnosis: 'Diagnosis',
@@ -67,6 +68,10 @@ export interface CommunityCase {
   createdAt: string;
   records: number;
   evidence?: string | null;
+  edition?: string;
+  boardNotes?: string;
+  code?: string | null;
+  sequence?: string | null;
 }
 
 export interface ArchivedEvidenceLink {
@@ -105,6 +110,9 @@ export interface CommunityOverview {
   cases: CommunityCase[];
   counts: { cases: number; records: number; repairs: number; backed: number };
   more: boolean;
+  matching?: number;
+  caseStatusCounts?: { investigating: number; resolved: number };
+  recentEvidence?: { id: string; caseId: string; caseTitle: string; title: string; kind: RecordKind; createdAt: string }[];
 }
 
 export interface CommunityCaseDetail {

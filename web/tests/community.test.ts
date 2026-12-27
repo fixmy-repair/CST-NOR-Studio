@@ -68,7 +68,8 @@ it('keeps anonymous reports pending and releases only the reviewed text and cite
   const date = '2026-12-26T00:00:00.000Z';
   const record = { id: crypto.randomUUID(), caseId: id, kind: 'evidence', title: 'Reviewed evidence',
     notes: 'Anonymized observations', source: evidence, code: '', sequence: '', classification: 'Community reported', createdAt: date };
-  const reviewed = { cases: [{ id, title: 'Reviewed case', board: 'EDM-010', model: '', symptoms: 'One beep', status: 'Open', createdAt: date }],
+  const reviewed = { cases: [{ id, title: 'Reviewed case', board: 'EDM-010', model: '', symptoms: 'One beep', status: 'Investigating',
+    edition: 'Disc', boardNotes: 'Measure standby rails.', createdAt: date }],
     records: [record], links: [] };
   const decide = sqlite.prepare(`INSERT INTO community_submission_decisions(submission_id,decision,publication,payload)
     VALUES (?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`);
@@ -76,7 +77,8 @@ it('keeps anonymous reports pending and releases only the reviewed text and cite
   expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(1);
   expect(decide.run(id, 'approve', 'f'.repeat(64), JSON.stringify(reviewed)).changes).toBe(0);
   expect(await (await get(`?case=${id}`)).json()).toMatchObject({
-    case: { title: 'Reviewed case', evidence, records: 1 }, records: [{ id: record.id, source: evidence }],
+    case: { title: 'Reviewed case', evidence, records: 1, edition: 'Disc', boardNotes: 'Measure standby rails.' },
+    records: [{ id: record.id, source: evidence }],
   });
   const pendingRepair = await submit({ action: 'record', caseId: id, kind: 'repair', title: 'Pending repair', notes: 'Original report' });
   expect(pendingRepair.status).toBe(202);
@@ -85,6 +87,23 @@ it('keeps anonymous reports pending and releases only the reviewed text and cite
   expect((await submit({ action: 'vote', recordId: repairId, voted: true })).status).toBe(404);
   decide.run(repairId, 'reject', null, null);
   expect((await (await get('?view=repairs')).json()).records).toEqual([]);
+});
+
+it('combines case filters with diagnostics from the same record and returns overview activity', async () => {
+  const { id } = await (await post({ action: 'case', title: 'Filter fixture', board: 'EDM-010', symptoms: 'Intermittent power' })).json();
+  sqlite.prepare("UPDATE community_cases SET status='Investigating', board_notes='Standby rails observed' WHERE id=?").run(id);
+  const detail = { action: 'record', caseId: id, kind: 'log', title: 'Diagnostic observation', notes: 'Recorded at boot' };
+  await post({ ...detail, code: '80810001', sequence: '2039' });
+  await post({ ...detail, code: '80871055', sequence: '204A' });
+  expect(await (await get('?q=standby+rails&board=EDM010&status=Investigating&code=80810001&sequence=2039')).json()).toMatchObject({
+    matching: 1, cases: [{ id }],
+  });
+  expect(await (await get('?code=80810001&sequence=204A')).json()).toMatchObject({ matching: 0, cases: [] });
+  expect(await (await get('?q=unrelated phrase')).json()).toMatchObject({ matching: 0, cases: [] });
+  expect(await (await get('?view=overview')).json()).toMatchObject({
+    caseStatusCounts: { investigating: 1, resolved: 0 },
+    recentEvidence: [{ caseId: id, title: detail.title }, { caseId: id, title: detail.title }],
+  });
 });
 
 it('accepts account-free public cases, links Markdown evidence, and counts a repair vote once per browser', async () => {

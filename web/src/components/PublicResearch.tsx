@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
+import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Globe2, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
 import { findPublicResearch, norRecordFieldQuery, publicResearchLabels, type NorResearchLocation, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
@@ -13,6 +13,8 @@ import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 import { fieldCatalogRevision, isNorFieldKey, norFieldEvidence, norFieldResearchUrl } from '../lib/nor-field-reference';
 import { catalogCommitUrl, catalogReceiptPath, readCatalogReceipt } from '../research/catalog-receipt';
+import PublicCaseTemplates, { loadLocalTemplates, storeLocalTemplates } from './PublicCaseTemplates';
+import { fetchCommunity } from '../community/client';
 
 declare const __CST_FIELD_CATALOG_SHA256__: string;
 
@@ -41,13 +43,11 @@ type Section = (typeof sections)[number]['id'];
 type ResearchDiagnosticSearch = DiagnosticSearch & { measurements?: boolean };
 
 const toolkitItems = [
-  { id: 'diagnostic', label: 'ErrorManager and UART / EMC', icon: Terminal, description: 'Search error codes and diagnostic context.' },
-  { id: 'compare', label: 'Case comparison', icon: GitCompare, description: 'Compare symptoms and board revisions.' },
-  { id: 'repairs', label: 'Repair outcomes', icon: Wrench, description: 'Find reported results, validation records, and confirmed reference repairs.' },
-  { id: 'field', label: 'NOR and NVS findings', icon: Cpu, description: 'Find offsets and decoded fields.' },
-  { id: 'board', label: 'Component registry', icon: CircuitBoard, description: 'Find board mappings and component locations.' },
-  { id: 'sequence', label: 'Power sequences', icon: Activity, description: 'Find PSQ steps and firmware context.' },
-  { id: 'replay', label: 'Replay evidence', icon: FlaskConical, description: 'Find observations by EMC build, diagnostic code, or PSQ step.' },
+  { id: 'evidence', label: 'UART / EMC records', icon: Terminal, description: 'Logs, power states, and sequence steps' },
+  { id: 'compare', label: 'Case correlation', icon: GitCompare, description: 'Compare error codes and board revisions' },
+  { id: 'diagnostic', label: 'ErrorManager & NOR findings', icon: Terminal, description: 'Firmware replay, provenance and unresolved mappings' },
+  { id: 'board', label: 'Component registry', icon: CircuitBoard, description: 'NOR, PMIC, VRM and board locations' },
+  { id: 'templates', label: 'Reusable templates', icon: Layers, description: 'Standardize bench investigations' },
 ] as const;
 
 export default function PublicResearch({ initialCode, initialSequence, initialField, nor, onDiagnostic, tools, back }: ResearchShellActions & {
@@ -93,6 +93,8 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   });
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<CaseTemplate | null>(null);
+  const [savedTemplates, setSavedTemplates] = useState(loadLocalTemplates);
+  const [connected, setConnected] = useState(false);
   const [caseId, setCaseId] = useState(landing.caseId);
   const [recordId, setRecordId] = useState(landing.recordId);
   const [communityQuery, setCommunityQuery] = useState('');
@@ -103,6 +105,12 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
     || section === 'evidence' || section === 'templates' || section === 'repairs' || section === 'sources' ? null : section;
   const results = useMemo(() => scope ? findPublicResearch(query, scope).filter(group => group.rows.length) : [], [query, scope]);
   const [fieldCatalogUrl, setFieldCatalogUrl] = useState<string>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchCommunity<{ connected: boolean }>('?view=status', undefined, controller.signal)
+      .then(state => { if (!controller.signal.aborted) setConnected(state.connected); }).catch(() => {});
+    return () => controller.abort();
+  }, []);
   const hasFieldResults = results.some(group => group.kind === 'field');
   useEffect(() => {
     if (!hasFieldResults || fieldCatalogUrl || typeof __CST_FIELD_CATALOG_SHA256__ === 'undefined') return;
@@ -161,13 +169,24 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
   const activeCase = section === 'cases' && caseId;
-  const title = section === 'overview' ? 'Research overview' : activeCase ? 'Case details' : sections.find(item => item.id === section)!.label;
+  const title = section === 'overview' ? 'Research overview' : activeCase ? 'Case details'
+    : section === 'cases' ? 'Research cases' : sections.find(item => item.id === section)!.label;
+  const saveLocalTemplate = (item: CaseTemplate) => {
+    const next = savedTemplates.some(saved => saved.id === item.id)
+      ? savedTemplates.map(saved => saved.id === item.id ? item : saved) : [...savedTemplates, item];
+    storeLocalTemplates(next);
+    setSavedTemplates(next);
+  };
 
   return <div className="public-research">
     <ResearchNavigation sections={sections} primarySectionCount={7} current={section} onChange={navigate} tools={tools} back={back} title={title}
+      hideHeading={section === 'templates'}
+      connection={connected ? 'Database connected' : undefined}
       trail={activeCase ? 'Case details' : undefined}
-      summary={section === 'overview' ? 'Document repairs, connect evidence, and look up PS5 diagnostics.' : undefined}
-      footer={<button type="button" onClick={() => navigate('sources')}><Database size={16}/> GitHub evidence</button>}
+      summary={section === 'overview' ? 'Trace failures. Connect evidence. Refine the diagnosis.'
+        : section === 'cases' && !activeCase ? 'Search and organize console investigations.' : undefined}
+      footer={<><span className="research-public-label"><Globe2 size={16} aria-hidden="true"/> Public workspace</span>
+        <button type="button" onClick={() => navigate('sources')}><Database size={16}/> GitHub evidence</button></>}
       action={<button className="button primary" type="button" onClick={() => {
         if (section !== 'cases') navigate('cases');
         setTemplate(null);
@@ -177,7 +196,8 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
         onClick={() => findEvidence({ measurements: true })}>Browse bench measurements</button>}
       {(section === 'overview' || section === 'cases' || section === 'compare' || (section === 'evidence' && !filteredEvidence)) &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
-          seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} initialComparison={landing.comparison}
+          seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template} templates={[...builtInCaseTemplates, ...savedTemplates]}
+          initialComparison={landing.comparison}
           onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
           openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="card"><h2>Research toolkit</h2><ul className="research-dashboard-list">
@@ -188,18 +208,11 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
               </button>
             </li>)}
           </ul></section>}/>}
-      {section === 'templates' && <section className="card"><ul className="research-dashboard-list">
-        {builtInCaseTemplates.map(item => <li key={item.id}>
-          <button type="button" className="research-dashboard-link" onClick={() => {
-            navigate('cases');
-            setTemplate(item);
-            setCreating(true);
-          }}>
-            <span className="research-list-icon"><Layers size={18} aria-hidden="true"/></span>
-            <span><strong>{item.name}</strong>{item.boardNotes && <small>{item.boardNotes}</small>}</span>
-          </button>
-        </li>)}
-      </ul></section>}
+      {section === 'templates' && <PublicCaseTemplates builtIn={builtInCaseTemplates} saved={savedTemplates} onSave={saveLocalTemplate} onUse={item => {
+        navigate('cases');
+        setTemplate(item);
+        setCreating(true);
+      }}/>}
       {section === 'repairs' && <PublicRepairOutcomes key={filterKey} initialCode={diagnosticFilter.code ?? ''}
         initialSequence={diagnosticFilter.sequence} initialBoard={diagnosticFilter.board} initialMask={diagnosticFilter.mask}
         open={openCase} onDiagnostic={onDiagnostic}/>}
