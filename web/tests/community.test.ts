@@ -172,6 +172,43 @@ it('allows full-length multibyte notes on a batch of 64 UART records', async () 
   expect(sqlite.prepare('SELECT COUNT(*) AS total FROM community_submissions WHERE case_id=?').get(caseId)?.total).toBe(64);
 });
 
+it('queues a new case and its UART records together and publishes only the reviewed bundle', async () => {
+  const id = crypto.randomUUID();
+  const input = { action: 'uart-case', requestId: id, title: 'Live UART case', symptoms: 'Observed a brief blue light',
+    board: 'EDM-044', records: [
+      { code: '80810001', sequence: '2039', socTemperatureC: 31.28 },
+      { code: '80801F12', sequence: '2013', ambientTemperatureC: 0, raw: 'A discarded transcript' },
+    ] };
+  const pending = await submit(input);
+  expect(pending.status).toBe(202);
+  expect(await pending.json()).toEqual({ id, count: 2, status: 'pending' });
+  expect((await submit(input)).status).toBe(202);
+  expect((await submit({ ...input, records: input.records.slice(0, 1) })).status).toBe(409);
+  expect((await get(`?case=${id}`)).status).toBe(404);
+  const submission = sqlite.prepare('SELECT payload, created_at FROM community_submissions WHERE id=?').get(id)!;
+  expect(submission.payload).not.toContain('discarded transcript');
+  const { uartRecords } = JSON.parse(String(submission.payload));
+  const source = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/uart.md';
+  const base = { caseId: id, source, notes: '', classification: 'Community reported', createdAt: submission.created_at };
+  const records = [{ ...base, id: crypto.randomUUID(), kind: 'evidence', title: 'Case evidence', code: '', sequence: '' },
+    ...uartRecords.map((record: object) => ({ ...base, ...record, kind: 'log' }))];
+  const reviewed = { cases: [{ id, title: input.title, symptoms: input.symptoms, board: input.board, model: '', status: 'Open',
+    createdAt: submission.created_at }], records, links: [] };
+  const decide = sqlite.prepare('INSERT INTO community_submission_decisions(submission_id,decision,publication,payload) VALUES (?,?,?,?)');
+  expect(() => decide.run(id, 'approve', 'a'.repeat(64), JSON.stringify({ ...reviewed, records: records.slice(0, 2) }))).toThrow();
+  expect(() => decide.run(id, 'approve', 'a'.repeat(64), JSON.stringify({
+    ...reviewed, records: [records[0], records[1], { ...records[2], code: '80871060' }],
+  }))).toThrow();
+  expect((await get(`?case=${id}`)).status).toBe(404);
+  decide.run(id, 'approve', 'a'.repeat(64), JSON.stringify(reviewed));
+  expect(await (await get(`?case=${id}`)).json()).toMatchObject({
+    case: { title: 'Live UART case', records: 3 }, records: expect.arrayContaining([
+      expect.objectContaining({ code: '80810001', sequence: '2039', socTemperatureC: 31.28 }),
+      expect.objectContaining({ code: '80801F12', sequence: '2013', ambientTemperatureC: 0 }),
+    ]),
+  });
+});
+
 it('returns one published diagnostic record per case, ranking same-step matches first', async () => {
   const { id: exact } = await (await post({ action: 'case', title: 'Exact fixture', symptoms: 'One beep' })).json();
   const { id: other } = await (await post({ action: 'case', title: 'Other fixture', symptoms: 'No video' })).json();

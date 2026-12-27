@@ -47,6 +47,8 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Added
 
+- Select live UART results and submit them to an existing case or with a new case, directly from the UART workspace.
+
 - Submit selected UART records from a pasted transcript as one batch. Each record remains individually reviewable.
 - Find related cases directly from a UART error record. Matches on both error code and PSQ appear first, followed by code-only matches.
 

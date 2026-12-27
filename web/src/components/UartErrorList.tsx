@@ -19,10 +19,17 @@ import { ResearchCodeButton } from './ResearchCodeButton';
 import { recordedCode } from '../community/contract';
 import UartCaseLookup from './UartCaseLookup';
 
-export function UartErrorList({records, onCapture, onLookup}: {
+interface UartSelection {
+  checked: ReadonlySet<UartErrorRecord>;
+  disabled: boolean;
+  toggle: (record: UartErrorRecord) => void;
+}
+
+export function UartErrorList({records, onCapture, onLookup, selection}: {
   records: readonly UartErrorRecord[];
   onCapture?: (record: UartErrorRecord) => void;
   onLookup?: (code: string, sequence?: string) => void;
+  selection?: UartSelection;
 }) {
   const pairs = uartRelatedRecords(records);
   const repeated = uartRepeatedReplies(records);
@@ -32,13 +39,16 @@ export function UartErrorList({records, onCapture, onLookup}: {
     {records.map(record => {
       const {slot, code, context, raw, verboseWarning} = record;
       const entry = lookupErrorManagerCode(code);
-      const caseCode = onLookup ? recordedCode(code) : null;
+      const caseCode = recordedCode(code);
       return <div key={slot}>
+        {selection && caseCode && <input className="uart-record-selection" type="checkbox"
+          aria-label={`Select UART record ${slot}, ${caseCode}`} checked={selection.checked.has(record)}
+          disabled={selection.disabled} onChange={() => selection.toggle(record)}/>}
         <ResearchCodeButton code={code} sequence={context?.sequenceHex} onLookup={onLookup}/>
         <span>
           <strong>{entry?.label ?? 'Meaning not established'}</strong>
           <small>Read index {slot} · {entry?.confidence ?? 'Unknown(raw)'}</small>
-          {caseCode && <UartCaseLookup key={`${caseCode}:${context?.sequenceHex ?? ''}`} code={caseCode} sequence={context?.sequenceHex}/>}
+          {onLookup && caseCode && <UartCaseLookup key={`${caseCode}:${context?.sequenceHex ?? ''}`} code={caseCode} sequence={context?.sequenceHex}/>}
           {verboseWarning && <small role="alert">{verboseWarning} Showing the compact reply.</small>}
           {repeated.has(slot) && <small>Same {errlogLayout.recordBytes} bytes as read index {repeated.get(slot)}.
             This could be a separate record or the same slot read again after the cursor moved.</small>}

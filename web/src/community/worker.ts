@@ -67,7 +67,7 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
     const data: unknown = JSON.parse(text + decoder.decode());
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CommunityError('Expected a submission object.');
     const submission = data as Record<string, unknown>;
-    if (submission.action !== 'uart-batch' && Math.max(size, contentLength || 0) > maxRecordBody) {
+    if (submission.action !== 'uart-batch' && submission.action !== 'uart-case' && Math.max(size, contentLength || 0) > maxRecordBody) {
       throw new CommunityError('The submission is too long.', 413);
     }
     return submission;
@@ -135,29 +135,61 @@ function evidenceRelationship(data: Record<string, unknown>) {
   return { relatedId: relatedId || null, relation };
 }
 
-async function queueUartBatch(db: CommunitySession, data: Record<string, unknown>, time: string) {
-  const caseId = field(data, 'caseId', 36, true);
-  const requestId = field(data, 'requestId', 36, true);
-  if (!communityId.test(caseId) || !communityId.test(requestId)) throw new CommunityError('Check the case and UART batch.');
+function uartDiagnostics(data: Record<string, unknown>) {
   if (!Array.isArray(data.records) || data.records.length < 1 || data.records.length > communityUartBatchLimit) {
     throw new CommunityError(`Select 1 to ${communityUartBatchLimit} UART records.`);
   }
-  const notes = field(data, 'notes', 3500);
-  const source = markdownSource(field(data, 'source', 640));
-  const relationship = evidenceRelationship(data);
-  const diagnostics = data.records.map(row => {
+  return data.records.map(row => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new CommunityError('Check the selected UART records.');
     const diagnostic = diagnosticFields(row, 'log');
     if (!recordedCode(diagnostic.code)) throw new CommunityError('Each UART record needs an error code.');
     if (diagnostic.sequence === 'FFFF') diagnostic.sequence = '';
-    return diagnostic;
-  });
-  // A stable request ID makes a retry safe after a lost response. The payload check below binds each ID to its original data.
-  const rows = await Promise.all(diagnostics.map(async (diagnostic, index) => {
-    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${caseId}/${requestId}/${index}`));
-    const hex = Array.from(new Uint8Array(bytes).slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
-    const id = `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
     const title = `UART / EMC ${diagnostic.code}${diagnostic.sequence ? ` · PSQ ${diagnostic.sequence}` : ''}`;
+    return { title, ...diagnostic };
+  });
+}
+
+function caseFields(data: Record<string, unknown>) {
+  const status = field(data, 'status', 24) || 'Open';
+  if (!communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
+  return { title: field(data, 'title', 160, true), board: field(data, 'board', 48),
+    model: field(data, 'model', 48), symptoms: field(data, 'symptoms', 2500, true),
+    status, edition: field(data, 'edition', 48), boardNotes: field(data, 'boardNotes', 2500),
+    source: markdownSource(field(data, 'source', 640)) };
+}
+
+async function uartSubmissionId(key: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  const hex = Array.from(new Uint8Array(bytes).slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
+}
+
+async function queueUartCase(db: CommunitySession, data: Record<string, unknown>, time: string) {
+  const id = field(data, 'requestId', 36, true);
+  if (!communityId.test(id)) throw new CommunityError('Check the UART case submission.');
+  const metadata = caseFields(data);
+  const records = await Promise.all(uartDiagnostics(data).map(async (record, index) =>
+    ({ id: await uartSubmissionId(`new-case/${id}/${index}`), ...record })));
+  const payload = JSON.stringify({ ...metadata, uartRecords: records });
+  await db.prepare(`INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)
+    ON CONFLICT(id) DO NOTHING`).bind(id, payload, time).run();
+  const saved = await db.prepare(`SELECT id FROM community_submissions WHERE id=? AND action='case' AND payload=?`)
+    .bind(id, payload).first();
+  if (!saved) throw new CommunityError('This case reference already has a different submission.', 409);
+  return response({ id, count: records.length, status: 'pending' }, 202);
+}
+
+async function queueUartBatch(db: CommunitySession, data: Record<string, unknown>, time: string) {
+  const caseId = field(data, 'caseId', 36, true);
+  const requestId = field(data, 'requestId', 36, true);
+  if (!communityId.test(caseId) || !communityId.test(requestId)) throw new CommunityError('Check the case and UART batch.');
+  const notes = field(data, 'notes', 3500);
+  const source = markdownSource(field(data, 'source', 640));
+  const relationship = evidenceRelationship(data);
+  const diagnostics = uartDiagnostics(data);
+  // A stable request ID makes a retry safe after a lost response. The payload check below binds each ID to its original data.
+  const rows = await Promise.all(diagnostics.map(async ({ title, ...diagnostic }, index) => {
+    const id = await uartSubmissionId(`${caseId}/${requestId}/${index}`);
     return { id, payload: { kind: 'log', title, notes, source, ...relationship, ...diagnostic,
       batchId: requestId, batchPosition: index + 1, batchSize: diagnostics.length } };
   }));
@@ -563,7 +595,9 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
 
     const data = await readInput(request);
     const action = field(data, 'action', 16, true);
-    if (action !== 'case' && action !== 'record' && action !== 'uart-batch' && action !== 'vote') throw new CommunityError('Unknown submission.');
+    if (action !== 'case' && action !== 'record' && action !== 'uart-batch' && action !== 'uart-case' && action !== 'vote') {
+      throw new CommunityError('Unknown submission.');
+    }
     const client = request.headers.get('CF-Connecting-IP') ?? 'loopback';
     if (!env.COMMUNITY_LIMIT) throw new CommunityError('Submissions are unavailable.', 503);
     if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
@@ -572,13 +606,9 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
     if (action === 'uart-batch') return await queueUartBatch(db, data, time);
+    if (action === 'uart-case') return await queueUartCase(db, data, time);
     if (action === 'case') {
-      const status = field(data, 'status', 24) || 'Open';
-      if (!communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
-      const payload = { title: field(data, 'title', 160, true), board: field(data, 'board', 48),
-        model: field(data, 'model', 48), symptoms: field(data, 'symptoms', 2500, true),
-        status, edition: field(data, 'edition', 48), boardNotes: field(data, 'boardNotes', 2500),
-        source: markdownSource(field(data, 'source', 640)) };
+      const payload = caseFields(data);
       await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at) VALUES (?,'case',?,?)")
         .bind(id, JSON.stringify(payload), time).run();
       return response({ id, status: 'pending' }, 202);
