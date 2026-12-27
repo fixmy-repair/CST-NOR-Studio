@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Reviewed case follow-ups can support, contradict, or supersede earlier public observations. Superseded evidence remains accessible in the timeline and search results.
 - Community cases support structured bench readings. Diagnostic searches show measurement records with their actual link or same-case context.
 - Component mappings link to case evidence and repair outcomes for the recorded board revision and diagnostic code range.
 - A NOR Error Manager lookup opens the exact slot’s field definitions. Repair searches carry the recorded PSQ step from NOR or UART.

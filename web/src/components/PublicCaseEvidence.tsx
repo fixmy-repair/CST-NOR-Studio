@@ -98,7 +98,7 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
           <button type="button" className="research-dashboard-link" onClick={() => open(record.caseId, record.id)}>
             <span><strong>{record.title}</strong>
               <small>{[record.caseTitle, record.board, recordKinds[record.kind], record.classification || 'Community reported',
-                record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</small>
+                record.superseded && 'Superseded', record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</small>
             </span>
           </button>
           {'measurements' in record && <div className="evidence-measurement-details">

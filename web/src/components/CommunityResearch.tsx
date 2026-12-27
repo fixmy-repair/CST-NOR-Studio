@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowUpRight, Check, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, Terminal, ThumbsUp } from 'lucide-react';
 import { communityCaseLink, communityPageSize, recordKinds, repairResults, type CommunityCase, type CommunityCaseDetail,
-  type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
+  type ArchivedEvidenceLink, type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
@@ -11,6 +11,12 @@ const icons = { log: Terminal, measurement: Activity, evidence: Database, hypoth
 const kinds = Object.keys(recordKinds) as RecordKind[];
 const addKinds = kinds.filter(kind => kind !== 'validation');
 const pageSize = communityPageSize;
+const archiveLinkLabels: Record<ArchivedEvidenceLink['relation'], Record<ArchivedEvidenceLink['direction'], string>> = {
+  related: { outgoing: 'Related evidence', incoming: 'Related evidence' },
+  supports: { outgoing: 'Supports', incoming: 'Supported by' },
+  contradicts: { outgoing: 'Contradicts', incoming: 'Contradicted by' },
+  supersedes: { outgoing: 'Supersedes', incoming: 'Superseded by' },
+};
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'The request failed.';
@@ -244,6 +250,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           tabIndex={-1} key={item.id} id={`record-${item.id}`}>
           <span className="research-kind">{recordKinds[item.kind]}</span>
           {item.result && <span className="research-kind repair-result-label">{repairResults[item.result]}</span>}
+          {!!item.superseded && <span className="research-kind repair-result-label">Superseded</span>}
           <h3>{item.title}</h3>
           <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
           <ReportedReadings readings={item.measurements ?? []}/>
@@ -270,8 +277,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           </ul>}
           {item.relatedId && <p>{item.relation === 'supports' ? 'Supports' : 'Contradicts'} {item.relatedTitle}</p>}
           {!!item.archiveLinks?.length && <ul className="research-evidence-links-list">
-            {item.archiveLinks.map(link => <li key={`${link.relation}:${link.id}`}>
-              {link.relation === 'supersedes' ? 'Supersedes' : 'Related evidence'}{' '}
+            {item.archiveLinks.map(link => <li key={`${link.direction}:${link.relation}:${link.id}`}>
+              {archiveLinkLabels[link.relation][link.direction]}{' '}
               {current.records.some(target => target.id === link.id && (filter === 'all' || filter === target.kind))
                 ? <button type="button" className="text-button" onClick={() => document.getElementById(`record-${link.id}`)?.scrollIntoView({ block: 'center' })}>{link.title}</button>
                 : <button type="button" className="text-button" onClick={() => select(current.case.id, link.id)}>{link.title}</button>}

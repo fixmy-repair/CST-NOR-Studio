@@ -104,7 +104,8 @@ export default function PublicRepairOutcomes({ initialCode, initialSequence, ini
         {response.records.map(record => <article key={record.id} className="research-timeline-entry">
           {record.result && <span className="research-kind">{repairResults[record.result]}</span>}
           <h3>{record.title}</h3>
-          <small>{[record.caseTitle, record.board, record.classification || 'Community reported'].filter(Boolean).join(' · ')}</small>
+          <small>{[record.caseTitle, record.board, record.classification || 'Community reported',
+            record.superseded && 'Superseded'].filter(Boolean).join(' · ')}</small>
           <p className="community-notes">{record.notes}</p>
           {record.verification && <p className="community-notes"><strong>Test conditions</strong><br/>{record.verification}</p>}
           <div className="button-row">

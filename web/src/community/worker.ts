@@ -139,9 +139,14 @@ function boardFilter(params: URLSearchParams) {
   return board.replace('-', '');
 }
 
+const superseded = `EXISTS (
+  SELECT 1 FROM community_archived_links l JOIN community_records correction ON correction.id = l.record_id
+  WHERE l.target_id = r.id AND l.relation = 'supersedes' AND correction.hidden = 0 AND correction.case_id = r.case_id
+)`;
+const reviewedRelation = "COALESCE(NULLIF(l.reviewed_relation, ''), l.relation)";
 const evidenceColumns = `r.id, r.case_id AS caseId, c.title AS caseTitle, c.board,
       CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.title,
-      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt`;
+      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt, ${superseded} AS superseded`;
 
 async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
   const { conditions, values } = diagnosticFilter(params);
@@ -214,7 +219,7 @@ async function repairSearch(db: CommunitySession, params: URLSearchParams, offse
     ), ties AS (
       SELECT id AS repair, id AS trace, 'direct' AS relation, 0 AS priority FROM diagnostics WHERE kind = 'repair'
       UNION ALL
-      SELECT CASE WHEN l.target_id = d.id THEN l.record_id ELSE l.target_id END, d.id, l.relation, 1
+      SELECT CASE WHEN l.target_id = d.id THEN l.record_id ELSE l.target_id END, d.id, ${reviewedRelation}, 1
       FROM diagnostics d JOIN community_archived_links l ON d.id IN (l.record_id, l.target_id)
       WHERE l.relation = 'related'
       UNION ALL
@@ -323,15 +328,23 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         const { results } = await db.prepare(`
           SELECT r.id, CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind,
             r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
-            related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
+            related.title AS relatedTitle, r.relation, r.created_at AS createdAt, ${superseded} AS superseded,
             r.repair_result AS result, r.verification, r.measurements, validated.id AS validatesRepair, validated.title AS validatesTitle,
             (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'result', item.repair_result))
               FROM (SELECT v.id, v.title, v.repair_result FROM community_records v
                 WHERE v.validates_repair = r.id AND v.hidden = 0
                 ORDER BY v.created_at DESC, v.id DESC LIMIT 5) item) AS tests,
-            (SELECT json_group_array(json_object('id', target.id, 'title', target.title, 'relation', l.relation))
-              FROM community_archived_links l JOIN community_records target ON target.id = l.target_id
-              WHERE l.record_id = r.id AND target.hidden = 0) AS linked,
+            (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'relation', item.relation, 'direction', item.direction))
+              FROM (
+                SELECT target.id, target.title, ${reviewedRelation} AS relation, 'outgoing' AS direction
+                FROM community_archived_links l JOIN community_records target ON target.id = l.target_id
+                WHERE l.record_id = r.id AND target.hidden = 0 AND target.case_id = r.case_id
+                UNION ALL
+                SELECT source.id, source.title, ${reviewedRelation}, 'incoming'
+                FROM community_archived_links l JOIN community_records source ON source.id = l.record_id
+                WHERE l.target_id = r.id AND source.hidden = 0 AND source.case_id = r.case_id
+                ORDER BY direction DESC, id, relation
+              ) item) AS linked,
             (SELECT COUNT(*) FROM community_repair_votes WHERE record_id = r.id) AS votes,
             EXISTS(SELECT 1 FROM community_repair_votes WHERE record_id = r.id AND voter = ?) AS voted
           FROM community_records r LEFT JOIN community_records related ON related.id = r.related_id AND related.hidden = 0
@@ -340,8 +353,9 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         `).bind(voter, id, pageSize + 1, offset)
           .all<Omit<CommunityRecord, 'archiveLinks' | 'validations' | 'measurements'> & { linked: string; tests: string; measurements: string }>();
         const diagnosis = await db.prepare(`
-          SELECT title, notes FROM community_records WHERE case_id = ? AND kind = 'diagnosis' AND hidden = 0
-          ORDER BY created_at DESC, id DESC LIMIT 1
+          SELECT r.title, r.notes FROM community_records r WHERE r.case_id = ? AND r.kind = 'diagnosis' AND r.hidden = 0
+            AND NOT ${superseded}
+          ORDER BY r.created_at DESC, r.id DESC LIMIT 1
         `).bind(id).first();
         const records = results.slice(0, pageSize).map(({ linked, tests, measurements, ...record }) => ({
           ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests), measurements: JSON.parse(measurements),

@@ -10,7 +10,8 @@ let allowed: boolean;
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql', '0004_measurement_readings.sql']) {
+  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql',
+    '0004_measurement_readings.sql', '0005_reviewed_relationships.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
   }
   allowed = true;
@@ -86,10 +87,53 @@ it('serves published archive links and exposes the archive classification withou
   const detail = await (await get('?case=' + caseId)).json();
   expect(detail.case.status).toBe('Investigating');
   expect(detail.records).toContainEqual(expect.objectContaining({
-    id: hypothesis, classification: 'Researcher hypothesis', archiveLinks: [{ id: base, title: 'UART log', relation: 'related' }],
+    id: hypothesis, classification: 'Researcher hypothesis', archiveLinks: [{ id: base, title: 'UART log', relation: 'related', direction: 'outgoing' }],
   }));
   expect(detail.records[0]).not.toHaveProperty('publication');
   expect(detail.case).not.toHaveProperty('publication');
+});
+
+it('shows reviewed corrections across publications and retains the original evidence and code', async () => {
+  const caseId = crypto.randomUUID();
+  const diagnosisId = crypto.randomUUID();
+  const uartId = crypto.randomUUID();
+  const measurementId = crypto.randomUUID();
+  const correctionId = crypto.randomUUID();
+  const oldDigest = 'a'.repeat(64);
+  const createdAt = '2026-12-18T00:00:00.000Z';
+  const original = { caseId, code: '', sequence: '', source: '', notes: 'Original observation.', createdAt,
+    classification: 'Archived observation' };
+  const cases = [{ id: caseId, title: 'Reviewed repair case', board: 'EDM-010', model: '', symptoms: '', status: 'Investigating', createdAt }];
+  const insert = sqlite.prepare('INSERT INTO community_case_publications(digest,payload) VALUES (?,?)');
+  insert.run(oldDigest, JSON.stringify({ cases, links: [], records: [
+    { ...original, id: diagnosisId, kind: 'diagnosis', title: 'Earlier diagnosis', code: '80810002' },
+    { ...original, id: uartId, kind: 'log', title: 'Earlier UART response', code: '80810001', sequence: '2039' },
+    { ...original, id: measurementId, kind: 'measurement', title: 'Earlier bench reading' },
+  ] }));
+  insert.run('b'.repeat(64), JSON.stringify({ cases, records: [
+    { ...original, id: correctionId, kind: 'repair', title: 'Reviewed repair correction', notes: 'Repeat test details.', result: 'persisted' },
+  ], previous: [diagnosisId, uartId, measurementId].map(id => ({ id, caseId, publication: oldDigest })), links: [
+    { recordId: correctionId, targetId: diagnosisId, relation: 'supersedes' },
+    { recordId: correctionId, targetId: uartId, relation: 'related', relationship: 'contradicts' },
+    { recordId: correctionId, targetId: measurementId, relation: 'related', relationship: 'supports' },
+  ] }));
+
+  const detail = await (await get('?case=' + caseId)).json();
+  expect(detail.diagnosis).toBeNull();
+  expect(detail.records).toContainEqual(expect.objectContaining({ id: diagnosisId, superseded: 1, notes: original.notes,
+    archiveLinks: [{ id: correctionId, title: 'Reviewed repair correction', relation: 'supersedes', direction: 'incoming' }] }));
+  expect(detail.records).toContainEqual(expect.objectContaining({ id: correctionId, superseded: 0, archiveLinks: expect.arrayContaining([
+    { id: uartId, title: 'Earlier UART response', relation: 'contradicts', direction: 'outgoing' },
+    { id: measurementId, title: 'Earlier bench reading', relation: 'supports', direction: 'outgoing' },
+  ]) }));
+  expect((await (await get('?view=evidence&code=80810002')).json()).records).toContainEqual(expect.objectContaining({ id: diagnosisId, superseded: 1 }));
+  expect((await (await get('?view=repairs&code=80810001')).json()).records).toContainEqual(expect.objectContaining({ id: correctionId,
+    diagnostic: { id: uartId, title: 'Earlier UART response', code: '80810001', sequence: '2039', relation: 'contradicts' } }));
+
+  sqlite.prepare('UPDATE community_records SET hidden = 1 WHERE id = ?').run(correctionId);
+  const afterHide = await (await get('?case=' + caseId)).json();
+  expect(afterHide.diagnosis.title).toBe('Earlier diagnosis');
+  expect(afterHide.records).toContainEqual(expect.objectContaining({ id: diagnosisId, superseded: 0, archiveLinks: [] }));
 });
 
 it('rejects cross-origin submission, unsupported links, unrelated evidence and votes on non-repairs', async () => {

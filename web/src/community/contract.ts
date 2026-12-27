@@ -68,6 +68,13 @@ export interface CommunityCase {
   records: number;
 }
 
+export interface ArchivedEvidenceLink {
+  id: string;
+  title: string;
+  relation: 'related' | 'supports' | 'contradicts' | 'supersedes';
+  direction: 'outgoing' | 'incoming';
+}
+
 export interface CommunityRecord {
   id: string;
   kind: RecordKind;
@@ -80,7 +87,8 @@ export interface CommunityRecord {
   relatedId: string | null;
   relatedTitle: string | null;
   relation: '' | 'supports' | 'contradicts';
-  archiveLinks: { id: string; title: string; relation: 'related' | 'supersedes' }[];
+  archiveLinks: ArchivedEvidenceLink[];
+  superseded: 0 | 1;
   createdAt: string;
   votes: number;
   voted: number;
@@ -107,7 +115,8 @@ export interface CommunityCaseDetail {
   focusRecord: string | null;
 }
 
-export type CommunityEvidenceHit = Pick<CommunityRecord, 'id' | 'kind' | 'title' | 'code' | 'sequence' | 'source' | 'classification' | 'createdAt'> & {
+export type CommunityEvidenceHit = Pick<CommunityRecord,
+  'id' | 'kind' | 'title' | 'code' | 'sequence' | 'source' | 'classification' | 'createdAt' | 'superseded'> & {
   caseId: string;
   caseTitle: string;
   board: string;

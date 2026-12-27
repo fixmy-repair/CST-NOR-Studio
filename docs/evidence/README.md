@@ -10,6 +10,7 @@ These notes document the observations behind selected entries in [C.S.T. NOR Stu
 - [NOR Error Manager records and UART correlation](nor-error-manager-records.md)
 - [Board mappings and case evidence](board-mapping-case-evidence.md)
 - [Bench measurements and diagnostic context](bench-measurements.md)
+- [Corrections to public case evidence](case-evidence-corrections.md)
 - [HDMI configuration and EMCAREA checksums](hdmi-profile.md)
 
 A public case can reference a GitHub Markdown file. Link to the file at a specific commit when citing evidence that needs to stay reproducible. Include the board revision, firmware build, observed behavior, and what was verified. Remove console identifiers and customer information before posting.
