@@ -442,3 +442,8 @@ body{overflow-x:clip;min-width:0}
 
 .research-archive-plan {margin-top:18px;border-top:1px solid var(--border,#2a3b51);padding-top:10px}
 .research-archive-changes {list-style:none;padding:0;margin:8px 0;display:grid;gap:4px}
+
+.uart-case-lookup ul { list-style: none; padding: 0; margin: 9px 0 0; display: grid; gap: 9px; }
+.uart-case-lookup li { border-inline-start: 2px solid #ffffff23; padding-inline-start: 9px; }
+.uart-case-lookup a { color: #9bcaff; }
+.uart-case-lookup a svg { vertical-align: middle; }

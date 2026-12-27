@@ -7,6 +7,7 @@ export { repairResults, type RepairResult } from '../research/repair-validation'
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 export const communityPageSize = 30;
+export const communityUartBatchLimit = 64;
 export const communityCaseStatuses = ['Investigating', 'Testing', 'Resolved', 'Unresolved', 'Archived', 'Open', 'Inconclusive'] as const;
 export const recordKinds = {
   log: 'UART / EMC', measurement: 'Measurement', evidence: 'Evidence',
@@ -137,6 +138,11 @@ export type CommunityEvidenceHit = Pick<CommunityRecord,
 
 export interface CommunityEvidencePage {
   records: CommunityEvidenceHit[];
+  more: boolean;
+}
+
+export interface CommunityCaseMatchPage {
+  records: (CommunityEvidenceHit & { stepMatch: number })[];
   more: boolean;
 }
 

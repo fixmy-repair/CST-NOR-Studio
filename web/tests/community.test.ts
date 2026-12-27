@@ -138,6 +138,47 @@ it('queues and publishes optional UART temperatures without storing the pasted l
   expect((await submit({ action: 'record', caseId, kind: 'log', title: 'No diagnostic context' })).status).toBe(400);
 });
 
+it('queues a UART batch atomically and reuses the same receipt on retry', async () => {
+  const { id: caseId } = await (await post({ action: 'case', title: 'Batch fixture', symptoms: 'One beep' })).json();
+  const records = [
+    { code: '80801F12', sequence: '2013', socTemperatureC: 31.28, ambientTemperatureC: 0 },
+    { code: '80810001', sequence: '2039', socTemperatureC: null, ambientTemperatureC: null },
+  ];
+  const batch = { action: 'uart-batch', caseId, requestId: crypto.randomUUID(), records, notes: 'Cold boot' };
+  const first = await submit(batch);
+  expect(first.status).toBe(202);
+  expect(await first.json()).toEqual({ id: batch.requestId, count: 2, status: 'pending' });
+  expect((await submit(batch)).status).toBe(202);
+  const pending = sqlite.prepare('SELECT id, payload FROM community_submissions WHERE case_id=? ORDER BY payload->>\'batchPosition\'').all(caseId);
+  expect(pending).toHaveLength(2);
+  expect(pending.map(row => JSON.parse(String(row.payload)))).toMatchObject(records.map(({ code, sequence }, index) => ({
+    kind: 'log', code, sequence, notes: 'Cold boot', batchId: batch.requestId, batchPosition: index + 1,
+  })));
+  expect((await get(`?case=${caseId}&record=${pending[0].id}`)).status).toBe(404);
+  expect((await submit({ ...batch, notes: 'Different payload' })).status).toBe(409);
+  expect((await submit({ ...batch, requestId: crypto.randomUUID(), records: [...records, { code: 'FFFFFFFF' }] })).status).toBe(400);
+  expect(sqlite.prepare('SELECT COUNT(*) AS total FROM community_submissions WHERE case_id=?').get(caseId)?.total).toBe(2);
+});
+
+it('returns one published diagnostic record per case, ranking same-step matches first', async () => {
+  const { id: exact } = await (await post({ action: 'case', title: 'Exact fixture', symptoms: 'One beep' })).json();
+  const { id: other } = await (await post({ action: 'case', title: 'Other fixture', symptoms: 'No video' })).json();
+  const { id: hidden } = await (await post({ action: 'case', title: 'Hidden fixture', symptoms: 'No light' })).json();
+  const record = { action: 'record', kind: 'log', title: 'Diagnostic record', code: '80801F12' };
+  const { id } = await (await post({ ...record, caseId: exact, sequence: '2013' })).json();
+  await post({ ...record, caseId: exact, sequence: '204A' });
+  await post({ ...record, caseId: other, sequence: '204A' });
+  await post({ ...record, caseId: hidden, sequence: '2013' });
+  sqlite.prepare('UPDATE community_cases SET hidden=1 WHERE id=?').run(hidden);
+  await submit({ ...record, caseId: other, sequence: '2013' });
+  expect(await (await get('?view=case-matches&code=80801F12&sequence=2013')).json()).toMatchObject({ records: [
+    { id, caseId: exact, sequence: '2013', stepMatch: 1 }, { caseId: other, sequence: '204A', stepMatch: 0 },
+  ], more: false });
+  expect(await (await get('?view=case-matches&code=80801F12&sequence=FFFF')).json()).toMatchObject({
+    records: [ { stepMatch: 0 }, { stepMatch: 0 } ], more: false,
+  });
+});
+
 it('accepts account-free public cases, links Markdown evidence, and counts a repair vote once per browser', async () => {
   const submission = await post({ action: 'case', title: 'Shutdown', board: 'EDM-044', symptoms: 'Powers off after two seconds.' });
   expect(submission.status).toBe(202);

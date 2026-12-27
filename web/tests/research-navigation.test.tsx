@@ -22,6 +22,7 @@ it('offers the same Research lookup for a stored NOR error and the corresponding
   expect(uart).toContain('aria-label="Look up C0020303 in Research"');
   expect(nor).toContain('Review NOR slot 0 in Research');
   expect(uart).toContain('Review reply in Research');
+  expect(uart).toContain('Find related cases');
   expect(renderToStaticMarkup(<ErrorCodesPanel query={raw} onSearch={() => {}} onResearch={onLookup}/>)).toContain('Find related research');
 });
 

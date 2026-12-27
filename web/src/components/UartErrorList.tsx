@@ -16,6 +16,8 @@ import { lookupErrorManagerCode } from '../lib/codes';
 import { errlogLayout } from '../generated/error-codes.json';
 import { uartRepeatedReplies, uartReplyChecksum, uartRelatedRecords, type UartErrorRecord } from '../lib/uart-error-record';
 import { ResearchCodeButton } from './ResearchCodeButton';
+import { recordedCode } from '../community/contract';
+import UartCaseLookup from './UartCaseLookup';
 
 export function UartErrorList({records, onCapture, onLookup}: {
   records: readonly UartErrorRecord[];
@@ -30,11 +32,13 @@ export function UartErrorList({records, onCapture, onLookup}: {
     {records.map(record => {
       const {slot, code, context, raw, verboseWarning} = record;
       const entry = lookupErrorManagerCode(code);
+      const caseCode = onLookup ? recordedCode(code) : null;
       return <div key={slot}>
         <ResearchCodeButton code={code} sequence={context?.sequenceHex} onLookup={onLookup}/>
         <span>
           <strong>{entry?.label ?? 'Meaning not established'}</strong>
           <small>Read index {slot} · {entry?.confidence ?? 'Unknown(raw)'}</small>
+          {caseCode && <UartCaseLookup key={`${caseCode}:${context?.sequenceHex ?? ''}`} code={caseCode} sequence={context?.sequenceHex}/>}
           {verboseWarning && <small role="alert">{verboseWarning} Showing the compact reply.</small>}
           {repeated.has(slot) && <small>Same {errlogLayout.recordBytes} bytes as read index {repeated.get(slot)}.
             This could be a separate record or the same slot read again after the cursor moved.</small>}

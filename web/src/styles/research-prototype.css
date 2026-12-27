@@ -1536,3 +1536,14 @@
     padding: 15px;
   }
 }
+
+.research-prototype .uart-batch-records {
+  margin: 0;
+  min-inline-size: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.research-prototype .uart-batch-records legend { padding: 0 5px; font-weight: 650; }
+.research-prototype .uart-batch-options { max-block-size: 16rem; overflow-y: auto; margin-top: 8px; }
+.research-prototype .uart-batch-options label { padding: 7px 4px; }

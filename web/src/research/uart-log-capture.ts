@@ -47,7 +47,7 @@ export function readUartCaptures(text: string) {
       socTemperatureC: errlogTemperatureC(SocTemperatureRaw),
       ambientTemperatureC: errlogTemperatureC(ExternalTemperatureRaw),
     };
-    captures.set(JSON.stringify(capture), capture);
+    captures.set(JSON.stringify(parsed.raw), capture);
   }
 
   return { captures: [...captures.values()], rejected };

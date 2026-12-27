@@ -33,3 +33,10 @@ it('keeps distinct records, skips invalid checksums, and treats FFFF readings as
     { code: '80810001', sequence: '', socTemperatureC: null, ambientTemperatureC: null },
   ]);
 });
+
+it('keeps separate events with identical diagnostic fields and different recorded timestamps', () => {
+  const later = reply.replace('F12 00000000', 'F12 00000001');
+  const { captures } = readUartCaptures([reply, frame(reply), frame(later)].join('\n'));
+  expect(captures).toHaveLength(2);
+  expect(captures[0]).toEqual(captures[1]);
+});

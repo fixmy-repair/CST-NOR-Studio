@@ -47,6 +47,9 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Added
 
+- Submit selected UART records from a pasted transcript as one batch. Each record remains individually reviewable.
+- Find related cases directly from a UART error record. Matches on both error code and PSQ appear first, followed by code-only matches.
+
 - Add UART / EMC extracts an error code, PSQ step, and available temperatures from pasted logs. The pasted text stays in the browser, while optional SoC and ambient readings can be reviewed and published with the record.
 
 - Research links reviewed thermal, fan, USB power, and power-sequence replay findings to their exact diagnostic codes. Public code lookups can open the corresponding signed-in case evidence.

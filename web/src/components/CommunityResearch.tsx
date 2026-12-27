@@ -78,6 +78,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const [readings, setReadings] = useState<MeasurementDraft[]>([]);
   const [validationTarget, setValidationTarget] = useState<CommunityRecord | null>(null);
   const recordForm = useRef<HTMLFormElement>(null);
+  const uartSubmission = useRef<{ key: string; id: string } | undefined>(undefined);
   const [query, setQuery] = useState(seedQuery);
   const [submittedQuery, setSubmittedQuery] = useState(seedQuery);
   const [caseFilters, setCaseFilters] = useState(emptyCaseFilters);
@@ -89,7 +90,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
-  const [receipt, setReceipt] = useState('');
+  const [receipt, setReceipt] = useState<{ id: string; count?: number } | null>(null);
   const selected = section === 'cases' ? caseId : '';
   const term = section === 'cases' ? submittedQuery : '';
   const lookupQuery = selected ? new URLSearchParams({ case: selected })
@@ -145,21 +146,32 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
 
   async function save(event: FormEvent<HTMLFormElement>, action: 'case' | 'record') {
     event.preventDefault();
-    const { socTemperatureC, ambientTemperatureC, ...values } = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const { socTemperatureC, ambientTemperatureC, uartBatch, ...values } = Object.fromEntries(new FormData(event.currentTarget).entries());
     if (!values.relatedId) values.relation = '';
     setWorking(true);
     setSaveError('');
-    setReceipt('');
+    setReceipt(null);
     try {
       const measurements = action === 'record' && draft === 'measurement' ? readings : undefined;
       const temperatures = draft === 'log' ? {
         socTemperatureC: socTemperatureC ? Number(socTemperatureC) : undefined,
         ambientTemperatureC: ambientTemperatureC ? Number(ambientTemperatureC) : undefined,
       } : undefined;
-      const result = await request<{ id: string; status: 'pending' }>('', { ...values, ...temperatures, action, caseId: selected, kind: draft, measurements });
+      let payload: Record<string, unknown> = { ...values, ...temperatures, action, caseId: selected, kind: draft, measurements };
+      if (draft === 'log' && action === 'record' && typeof uartBatch === 'string') {
+        const records = JSON.parse(uartBatch);
+        if (!records.length) throw new Error('Select at least one UART record to submit.');
+        const batch = { caseId: selected, records, notes: values.notes, source: values.source,
+          relatedId: values.relatedId, relation: values.relation };
+        const key = JSON.stringify(batch);
+        if (uartSubmission.current?.key !== key) uartSubmission.current = { key, id: crypto.randomUUID() };
+        payload = { action: 'uart-batch', requestId: uartSubmission.current.id, ...batch };
+      }
+      const result = await request<{ id: string; count?: number; status: 'pending' }>('', payload);
+      uartSubmission.current = undefined;
       if (action === 'case') setCreating(false);
       else setDraft(null);
-      setReceipt(result.id);
+      setReceipt(result);
     } catch (error) { setSaveError(message(error)); }
     finally { setWorking(false); }
   }
@@ -198,7 +210,9 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
     {creating && <PublicNewCase key={template?.id ?? 'new'} template={template} templates={templates} busy={working}
       error={saveError} onSubmit={event => void save(event, 'case')} onClose={() => { setSaveError(''); setCreating(false); }}/>}
     {saveError && !creating && !draft && <p className="research-alert" role="alert">{saveError}</p>}
-    {receipt && <p className="card research-submission-receipt" role="status">Submitted for review. Reference <code>{receipt}</code></p>}
+    {receipt && <p className="card research-submission-receipt" role="status">
+      {receipt.count === undefined ? 'Submitted for review.' : `${receipt.count} UART ${receipt.count === 1 ? 'record' : 'records'} submitted for review.`}
+      {' '}Reference <code>{receipt.id}</code></p>}
     {error && <p className="research-alert" role="alert">{error} <button className="text-button" type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {loading && <p className="prototype-load-status" role="status">Loading community cases…</p>}
     {section === 'overview' && <>
@@ -287,7 +301,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           {draft === 'validation' && validationTarget && <p>Testing {validationTarget.title}
             <input type="hidden" name="repairId" value={validationTarget.id}/>
           </p>}
-          <label>Title <input name="title" required maxLength={160}/></label>
+          {draft !== 'log' && <label>Title <input name="title" required maxLength={160}/></label>}
           {draft === 'log' && <UartLogCaptureFields/>}
           <label>Observations or results <textarea name="notes" rows={4} required={draft !== 'log' && (draft !== 'measurement' || !readings.length)}
             maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>

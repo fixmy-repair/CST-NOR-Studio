@@ -1,6 +1,6 @@
 import {
   codeRange, communityCaseStatuses, communityId, communityPageSize, comparisonModes, recordedBoard, recordedCode,
-  recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
+  recordedSequence, recordKinds, repairResults, communityUartBatchLimit, type CommunityCase, type CommunityCaseMatchPage, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
 import { validateMeasurementReadings } from '../research/measurement';
@@ -22,7 +22,7 @@ export interface CommunityEnvironment {
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
-const maxBody = 16_384;
+const maxBody = 32_768;
 const pageSize = communityPageSize;
 const boardMatches = "UPPER(REPLACE(REPLACE(TRIM(c.board), ' ', ''), '-', '')) = ?";
 const lastDiagnostic = "FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code <> '' OR r.sequence <> '') ORDER BY r.created_at DESC, r.id DESC LIMIT 1";
@@ -110,6 +110,67 @@ function uartTemperature(data: Record<string, unknown>, kind: string, key: strin
   return value;
 }
 
+function diagnosticFields(data: Record<string, unknown>, kind: string) {
+  const code = field(data, 'code', 10).replace(/^0x/i, '').toUpperCase();
+  if (code && !/^[\dA-F]{8}$/.test(code)) throw new CommunityError('Enter an eight-digit error code.');
+  const sequence = field(data, 'sequence', 6).replace(/^0x/i, '').toUpperCase();
+  if (sequence && !/^[\dA-F]{4}$/.test(sequence)) throw new CommunityError('Enter a four-digit hexadecimal PSQ step.');
+  return { code, sequence, socTemperatureC: uartTemperature(data, kind, 'socTemperatureC', 'SoC'),
+    ambientTemperatureC: uartTemperature(data, kind, 'ambientTemperatureC', 'ambient') };
+}
+
+function evidenceRelationship(data: Record<string, unknown>) {
+  const relatedId = field(data, 'relatedId', 36);
+  const relation = field(data, 'relation', 16);
+  if (relatedId ? !communityId.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
+    throw new CommunityError('Check the evidence relationship.');
+  }
+  return { relatedId: relatedId || null, relation };
+}
+
+async function queueUartBatch(db: CommunitySession, data: Record<string, unknown>, time: string) {
+  const caseId = field(data, 'caseId', 36, true);
+  const requestId = field(data, 'requestId', 36, true);
+  if (!communityId.test(caseId) || !communityId.test(requestId)) throw new CommunityError('Check the case and UART batch.');
+  if (!Array.isArray(data.records) || data.records.length < 1 || data.records.length > communityUartBatchLimit) {
+    throw new CommunityError(`Select 1 to ${communityUartBatchLimit} UART records.`);
+  }
+  const notes = field(data, 'notes', 3500);
+  const source = markdownSource(field(data, 'source', 640));
+  const relationship = evidenceRelationship(data);
+  const diagnostics = data.records.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new CommunityError('Check the selected UART records.');
+    const diagnostic = diagnosticFields(row, 'log');
+    if (!recordedCode(diagnostic.code)) throw new CommunityError('Each UART record needs an error code.');
+    if (diagnostic.sequence === 'FFFF') diagnostic.sequence = '';
+    return diagnostic;
+  });
+  // A stable request ID makes a retry safe after a lost response. The payload check below binds each ID to its original data.
+  const rows = await Promise.all(diagnostics.map(async (diagnostic, index) => {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${caseId}/${requestId}/${index}`));
+    const hex = Array.from(new Uint8Array(bytes).slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
+    const id = `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
+    const title = `UART / EMC ${diagnostic.code}${diagnostic.sequence ? ` · PSQ ${diagnostic.sequence}` : ''}`;
+    return { id, payload: { kind: 'log', title, notes, source, ...relationship, ...diagnostic, batchId: requestId, batchPosition: index + 1 } };
+  }));
+  const entries = JSON.stringify(rows);
+  await db.prepare(`
+    INSERT INTO community_submissions(id,action,case_id,payload,created_at)
+    SELECT item.value->>'id','record',c.id,item.value->'payload',?
+    FROM community_cases c, json_each(?) item
+    WHERE c.id = ? AND c.hidden = 0
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id=? AND r.case_id=c.id AND r.hidden=0))
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) chosen JOIN community_submissions saved ON saved.id=chosen.value->>'id'
+        WHERE saved.case_id IS NOT c.id OR saved.action <> 'record' OR json(saved.payload) <> json(chosen.value->'payload'))
+    ON CONFLICT(id) DO NOTHING
+  `).bind(time, entries, caseId, relationship.relatedId, relationship.relatedId, entries).run();
+  const saved = await db.prepare(`SELECT COUNT(*) AS count FROM json_each(?) item
+    JOIN community_submissions s ON s.id=item.value->>'id' AND json(s.payload)=json(item.value->'payload')
+    WHERE s.action='record' AND s.case_id=?`).bind(entries, caseId).first<{ count: number }>();
+  if (saved?.count !== rows.length) throw new CommunityError('The case, related record, or batch is unavailable. Refresh and try again.', 409);
+  return response({ id: requestId, count: rows.length, status: 'pending' }, 202);
+}
+
 function diagnosticFilter(params: URLSearchParams) {
   const rawCode = params.get('code');
   const rawSequence = params.get('sequence');
@@ -185,6 +246,24 @@ async function evidenceSearch(db: CommunitySession, params: URLSearchParams, off
     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
   `).bind(...values, pageSize + 1, offset).all<CommunityEvidenceHit>();
   return { records: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
+async function diagnosticCaseMatches(db: CommunitySession, params: URLSearchParams, offset: number): Promise<CommunityCaseMatchPage> {
+  const code = recordedCode(params.get('code'));
+  const step = recordedSequence(params.get('sequence'));
+  if (!code || (params.has('sequence') && !step)) throw new CommunityError('Enter a valid error code and optional PSQ step.');
+  const { results } = await db.prepare(`
+    WITH matching AS (
+      SELECT ${evidenceColumns}, CASE WHEN r.sequence = ? THEN 1 ELSE 0 END AS stepMatch
+      FROM community_records r JOIN community_cases c ON c.id = r.case_id
+      WHERE r.hidden = 0 AND c.hidden = 0 AND r.code = ?
+    ), ranked AS (
+      SELECT matching.*, ROW_NUMBER() OVER(PARTITION BY caseId ORDER BY stepMatch DESC, superseded, createdAt DESC, id DESC) AS rank
+      FROM matching
+    )
+    SELECT * FROM ranked WHERE rank = 1 ORDER BY stepMatch DESC, superseded, createdAt DESC, id DESC LIMIT ? OFFSET ?
+  `).bind(step === 'FFFF' ? null : step, code, pageSize + 1, offset).all<CommunityCaseMatchPage['records'][number] & { rank: number }>();
+  return { records: results.slice(0, pageSize).map(({ rank: _rank, ...record }) => record), more: results.length > pageSize };
 }
 
 async function evidenceLibrary(db: CommunitySession, params: URLSearchParams, offset: number) {
@@ -373,6 +452,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'case-matches') return response(await diagnosticCaseMatches(db, searchParams, offset));
       if (searchParams.get('view') === 'library') return response(await evidenceLibrary(db, searchParams, offset));
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
@@ -475,7 +555,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
 
     const data = await readInput(request);
     const action = field(data, 'action', 16, true);
-    if (action !== 'case' && action !== 'record' && action !== 'vote') throw new CommunityError('Unknown submission.');
+    if (action !== 'case' && action !== 'record' && action !== 'uart-batch' && action !== 'vote') throw new CommunityError('Unknown submission.');
     const client = request.headers.get('CF-Connecting-IP') ?? 'loopback';
     if (!env.COMMUNITY_LIMIT) throw new CommunityError('Submissions are unavailable.', 503);
     if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
@@ -483,6 +563,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     }
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
+    if (action === 'uart-batch') return await queueUartBatch(db, data, time);
     if (action === 'case') {
       const status = field(data, 'status', 24) || 'Open';
       if (!communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
@@ -507,23 +588,15 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         || (!isValidation && repair) || (verification && !['repair', 'validation'].includes(kind))) {
         throw new CommunityError('Check the repair result and validation details.');
       }
-      const code = field(data, 'code', 10).replace(/^0x/i, '').toUpperCase();
-      if (code && !/^[\dA-F]{8}$/.test(code)) throw new CommunityError('Enter an eight-digit error code.');
-      const sequence = field(data, 'sequence', 6).replace(/^0x/i, '').toUpperCase();
-      if (sequence && !/^[\dA-F]{4}$/.test(sequence)) throw new CommunityError('Enter a four-digit hexadecimal PSQ step.');
-      const relatedId = field(data, 'relatedId', 36);
-      const relation = field(data, 'relation', 16);
-      if (relatedId ? !communityId.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
-        throw new CommunityError('Check the evidence relationship.');
-      }
+      const diagnostic = diagnosticFields(data, kind);
+      const { code, sequence, socTemperatureC, ambientTemperatureC } = diagnostic;
+      const { relatedId, relation } = evidenceRelationship(data);
       const measurements = measurementReadings(data, kind);
-      const socTemperatureC = uartTemperature(data, kind, 'socTemperatureC', 'SoC');
-      const ambientTemperatureC = uartTemperature(data, kind, 'ambientTemperatureC', 'ambient');
       const hasUartDetails = kind === 'log' && (recordedCode(code) || (sequence && sequence !== 'FFFF')
         || socTemperatureC !== undefined || ambientTemperatureC !== undefined);
       const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length && !hasUartDetails),
-        code, sequence, source: markdownSource(field(data, 'source', 640)), relatedId: relatedId || null, relation,
-        result: outcome, verification, repairId: repair || null, measurements, socTemperatureC, ambientTemperatureC };
+        ...diagnostic, source: markdownSource(field(data, 'source', 640)), relatedId, relation,
+        result: outcome, verification, repairId: repair || null, measurements };
       const result = await db.prepare(`
         INSERT INTO community_submissions(id,action,case_id,payload,created_at)
         SELECT ?,'record',c.id,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
