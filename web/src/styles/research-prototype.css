@@ -1486,6 +1486,14 @@
   margin-top: 14px;
   flex-wrap: wrap;
 }
+.research-prototype .prototype-load-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
 @media (max-width: 650px) {
   .research-prototype .sync,
   .research-prototype .header-actions > .btn:not(.primary) {

@@ -195,7 +195,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
     {saveError && !creating && !draft && <p className="research-alert" role="alert">{saveError}</p>}
     {receipt && <p className="card research-submission-receipt" role="status">Submitted for review. Reference <code>{receipt}</code></p>}
     {error && <p className="research-alert" role="alert">{error} <button className="text-button" type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
-    {loading && <p className="muted" role="status">Loading community cases…</p>}
+    {loading && <p className="prototype-load-status" role="status">Loading community cases…</p>}
     {section === 'overview' && <>
       <PrototypePageHeading title="Research overview" summary="Trace failures. Connect evidence. Refine the diagnosis."
         label={<><Activity size={15}/> BENCH RESEARCH</>}
