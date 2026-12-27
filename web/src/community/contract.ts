@@ -15,6 +15,8 @@ export const repairResults = {
 } as const;
 export type RepairResult = keyof typeof repairResults;
 
+export type DiagnosticSearch = { code?: string; mask?: string; sequence?: string; board?: string };
+
 export function communityCaseLink(caseId: string, recordId?: string) {
   const query = new URLSearchParams({ case: caseId });
   if (recordId) query.set('record', recordId);
@@ -29,6 +31,11 @@ export function recordedCode(raw: string | null) {
 export function recordedSequence(raw: string | null) {
   const step = raw?.trim().replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
   return step && /^[A-F0-9]{4}$/.test(step) ? step : null;
+}
+
+export function recordedBoard(raw: string | null) {
+  const board = /^(EDM|BDM|USM)[- ]?([0-9]{2}[0-9X][A-Z]?)$/i.exec(raw?.trim() ?? '');
+  return board ? `${board[1]}-${board[2]}`.toUpperCase() : null;
 }
 
 export function codeRange(code: string, mask: string) {

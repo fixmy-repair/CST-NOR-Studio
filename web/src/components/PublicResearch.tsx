@@ -5,7 +5,7 @@ import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigat
 import CommunityResearch from './CommunityResearch';
 import PublicCaseEvidence from './PublicCaseEvidence';
 import PublicRepairOutcomes from './PublicRepairOutcomes';
-import { communityId, recordedSequence } from '../community/contract';
+import { codeRange, communityId, recordedBoard, recordedSequence, type DiagnosticSearch } from '../community/contract';
 import { lookupCodeFamilyMask } from '../lib/code-search';
 import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
@@ -15,6 +15,7 @@ const pageSize = 12;
 const evidenceRepository = 'https://github.com/fixmy-repair/CST-NOR-Studio/tree/main/docs/evidence';
 const flashControllerSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/808710xx.md';
 const norRecordSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/nor-error-manager-records.md';
+const boardMappingSource = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/board-mapping-case-evidence.md';
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'cases', label: 'Cases', icon: ClipboardList },
@@ -55,10 +56,15 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
       return communityId.test(value) ? value : '';
     };
     const category = requested.get('scope');
-    const scope = category && (category === 'all' || category === 'repairs' || Object.hasOwn(publicResearchLabels, category))
-      ? category as PublicResearchScope | 'repairs' : null;
+    const scope = category && (category === 'all' || category === 'repairs' || category === 'evidence' || Object.hasOwn(publicResearchLabels, category))
+      ? category as PublicResearchScope | 'repairs' | 'evidence' : null;
     const query = (requested.get('q') ?? '').trim();
-    return { caseId: id('case'), recordId: id('record'), scope, sequence: recordedSequence(requested.get('psq')) ?? undefined,
+    const code = researchErrorCode(query) ?? undefined;
+    const mask = requested.get('mask');
+    const board = requested.get('board')?.slice(0, 48);
+    return { caseId: id('case'), recordId: id('record'), scope,
+      filter: { code, sequence: recordedSequence(requested.get('psq')) ?? undefined,
+        board: recordedBoard(board ?? null) ?? board, mask: code && mask && codeRange(code, mask) ? mask : undefined },
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
   const [query, setQuery] = useState(initialCode || (landing.caseId ? '' : landing.query));
@@ -68,7 +74,8 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
   const [caseId, setCaseId] = useState(landing.caseId);
   const [recordId, setRecordId] = useState(landing.recordId);
   const [communityQuery, setCommunityQuery] = useState('');
-  const [repairSequence, setRepairSequence] = useState(landing.scope === 'repairs' ? landing.sequence : undefined);
+  const [diagnosticFilter, setDiagnosticFilter] = useState<DiagnosticSearch>(() =>
+    (landing.scope === 'evidence' || landing.scope === 'repairs') && !initialCode ? landing.filter : {});
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
     || section === 'evidence' || section === 'templates' || section === 'repairs' ? null : section;
@@ -78,7 +85,7 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
     if (section === next) return;
     setQuery('');
     setCommunityQuery('');
-    setRepairSequence(undefined);
+    setDiagnosticFilter({});
     setCaseId('');
     setRecordId('');
     setLimit(pageSize);
@@ -103,11 +110,20 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
   const mask = caseCode ? lookupCodeFamilyMask(caseCode) : undefined;
   const norFields = nor ? norRecordFieldQuery(nor) : undefined;
   const hasNorRecord = nor && (query === initialCode || query === norFields);
-  function openRepairs() {
+  function findRepairs(filter: DiagnosticSearch) {
     navigate('repairs');
-    setQuery(caseCode ?? '');
-    setRepairSequence(caseStep);
+    setQuery(filter.code ?? '');
+    setDiagnosticFilter(filter);
   }
+  function openRepairs() {
+    findRepairs({ code: caseCode ?? undefined, sequence: caseStep });
+  }
+  function findEvidence(filter: DiagnosticSearch) {
+    navigate('evidence');
+    setDiagnosticFilter(filter);
+  }
+  const filteredEvidence = section === 'evidence' && (diagnosticFilter.code || diagnosticFilter.sequence || diagnosticFilter.board);
+  const filterKey = JSON.stringify(diagnosticFilter);
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
   const activeCase = section === 'cases' && caseId;
@@ -123,10 +139,11 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         setTemplate(null);
         setCreating(true);
       }}><Plus size={17}/> New case</button>}>
-      {(section === 'overview' || section === 'cases' || section === 'compare' || section === 'evidence') &&
+      {(section === 'overview' || section === 'cases' || section === 'compare' || (section === 'evidence' && !filteredEvidence)) &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template}
-          onSequence={openSequence} openCase={openCase} showCases={() => navigate('cases')}
+          onSequence={openSequence} onBoard={board => openFinding('board', recordedBoard(board) ?? board)}
+          openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="card"><h2>Research toolkit</h2><ul className="research-dashboard-list">
             {toolkitItems.map(({ id, label, icon: Icon, description }) => <li key={id}>
               <button type="button" className="research-dashboard-link" onClick={() => navigate(id)}>
@@ -147,8 +164,13 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
           </button>
         </li>)}
       </ul></section>}
-      {section === 'repairs' && <PublicRepairOutcomes key={`${query}:${repairSequence ?? ''}`} initialCode={query}
-        initialSequence={repairSequence} open={openCase} onDiagnostic={onDiagnostic}/>}
+      {section === 'repairs' && <PublicRepairOutcomes key={filterKey} initialCode={diagnosticFilter.code ?? ''}
+        initialSequence={diagnosticFilter.sequence} initialBoard={diagnosticFilter.board} initialMask={diagnosticFilter.mask}
+        open={openCase} onDiagnostic={onDiagnostic}/>}
+      {filteredEvidence && <>
+        <button className="button research-fit" type="button" onClick={() => setDiagnosticFilter({})}>Browse all evidence</button>
+        <PublicCaseEvidence key={filterKey} {...diagnosticFilter} initialFamily={!!diagnosticFilter.mask} open={openCase}/>
+      </>}
       {scope && <section className="card">
         <h2>Find a code or research topic</h2>
         <div className="typed-editor">
@@ -185,6 +207,21 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
           <details>
             <summary><strong>{row.title}</strong><small>{row.context}</small></summary>
             {!!row.facts.length && <ul className="public-research-facts">{row.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
+            {!!row.board?.diagnostics.length && <details>
+              <summary>Cases and repairs on {row.board.revision}</summary>
+              <ul className="public-research-facts">{row.board.diagnostics.map(link => {
+                const filter = { board: row.board!.revision, code: link.code, mask: link.mask, sequence: caseStep };
+                return <li key={`${link.code}/${link.mask}`}>
+                  <code>{link.code}</code> · {link.basis}
+                  <div className="button-row">
+                    <button type="button" className="button" aria-label={`Case evidence for ${filter.code} on ${filter.board}`}
+                      onClick={() => findEvidence(filter)}>Case evidence</button>
+                    <button type="button" className="button" aria-label={`Repair outcomes for ${filter.code} on ${filter.board}`}
+                      onClick={() => findRepairs(filter)}>Repair outcomes</button>
+                  </div>
+                </li>;
+              })}</ul>
+            </details>}
             {row.fingerprint && <p>EMC body SHA-256 <code className="emc-fingerprint">{row.fingerprint}</code></p>}
             {!!row.callbacks?.length && <div className="table-wrap public-emc-callbacks">
               <table>
@@ -199,6 +236,9 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
               </table>
             </div>}
             {row.source && <p className="muted">{row.source}</p>}
+            {row.board && <a className="button" href={boardMappingSource} target="_blank" rel="noopener noreferrer">
+              Board mapping evidence <ArrowUpRight size={15}/>
+            </a>}
             {row.evidence && <details className="public-evidence-source">
               <summary>Source fingerprints</summary>
               <p>{row.evidence.file} <code className="emc-fingerprint">{row.evidence.sha256}</code></p>

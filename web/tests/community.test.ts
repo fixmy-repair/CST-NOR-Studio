@@ -206,3 +206,26 @@ it('discovers repair outcomes through same-case evidence and preserves later val
   }));
   expect((await (await get('?view=repairs&result=restored')).json()).records).toHaveLength(1);
 });
+
+it('limits evidence and linked repairs to the recorded board revision', async () => {
+  const revisions = ['edm 010', 'EDM-020', 'EDM-010 / EDM-020', '', 'EDM-05X', 'EDM-050'];
+  const fixtures = [];
+  for (const board of revisions) {
+    const { id: caseId } = await (await post({ action: 'case', title: 'Board fixture', board, symptoms: 'Fixture test.' })).json();
+    const fields = { action: 'record', caseId, title: 'Evidence fixture', notes: 'Synthetic observation.' };
+    const diagnostic = await post({ ...fields, kind: 'log', code: '808B002A', sequence: '204A' });
+    expect(diagnostic.status).toBe(201);
+    const { id: evidenceId } = await diagnostic.json();
+    const repair = await post({ ...fields, kind: 'repair', result: 'restored', relatedId: evidenceId, relation: 'supports' });
+    expect(repair.status).toBe(201);
+    fixtures.push({ evidenceId, repairId: (await repair.json()).id });
+  }
+  const exact = await (await get('?view=evidence&board=EDM-010&code=808B0000&mask=FFFF0000&sequence=204A')).json();
+  expect(exact.records.map((item: { id: string }) => item.id)).toEqual([fixtures[0].evidenceId]);
+  const repairs = await (await get('?view=repairs&board=EDM-010&code=808B0000&mask=FFFF0000')).json();
+  expect(repairs.records).toEqual([expect.objectContaining({ id: fixtures[0].repairId,
+    diagnostic: expect.objectContaining({ id: fixtures[0].evidenceId, code: '808B002A' }) })]);
+  const boardOnly = await (await get('?view=repairs&board=EDM-05X')).json();
+  expect(boardOnly.records).toEqual([expect.objectContaining({ id: fixtures[4].repairId, diagnostic: null })]);
+  expect((await get('?view=evidence&board=EDM')).status).toBe(400);
+});

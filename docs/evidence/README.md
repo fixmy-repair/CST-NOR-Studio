@@ -8,6 +8,7 @@ These notes document the observations behind selected entries in [C.S.T. NOR Stu
 - [Flash controller repair reports](flash-controller-repair-outcomes.md)
 - [EMC firmware, power sequencing, and replay evidence](emc-psq.md)
 - [NOR Error Manager records and UART correlation](nor-error-manager-records.md)
+- [Board mappings and case evidence](board-mapping-case-evidence.md)
 - [HDMI configuration and EMCAREA checksums](hdmi-profile.md)
 
 A public case can reference a GitHub Markdown file. Link to the file at a specific commit when citing evidence that needs to stay reproducible. Include the board revision, firmware build, observed behavior, and what was verified. Remove console identifiers and customer information before posting.

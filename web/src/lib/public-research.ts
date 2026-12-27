@@ -32,6 +32,7 @@ export type PublicFinding = {
   callbacks?: PublicCallback[];
   links?: ResearchLink[];
   fingerprint?: string;
+  board?: { revision: string; diagnostics: { code: string; mask: string; basis: string }[] };
 };
 
 const codeHex = (input: string) => input.trim().replace(/^0x/i, '').toUpperCase();
@@ -135,9 +136,10 @@ export function findPublicResearch(input: string, scope: PublicResearchScope): {
       board.diagnostics.some(link => matchesPublishedCode(diagnosticCode, link)))
       .map(board => ({
         id: board.id, title: `${board.reference} · ${board.category}`, context: board.board,
-        facts: [...board.connections.map(link => [link.signal, link.route, link.net].filter(Boolean).join(' · ')), ...board.qualifications,
-          ...board.diagnostics.map(link => `${link.code}/${link.mask} · ${link.basis}`)],
+        facts: [...board.connections.map(link => [link.signal, link.route, link.net].filter(Boolean).join(' · ')), ...board.qualifications],
         diagnostics: [...new Set(board.diagnostics.map(link => link.code))], source: board.source,
+        board: { revision: board.board, diagnostics: board.diagnostics.flatMap(link => !diagnosticCode
+          ? [link] : matchesPublishedCode(diagnosticCode, link) ? [{ ...link, code: diagnosticCode }] : []) },
       })),
   });
   if (scope === 'all' || scope === 'field') groups.push({

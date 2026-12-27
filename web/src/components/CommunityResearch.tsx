@@ -25,7 +25,7 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
 }
 
 export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit,
-  seedQuery = '', onDiagnostic, onSequence, template }: {
+  seedQuery = '', onDiagnostic, onSequence, onBoard, template }: {
   section: 'overview' | 'cases' | 'compare' | 'evidence';
   caseId: string;
   recordId: string;
@@ -37,6 +37,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   seedQuery?: string;
   onDiagnostic: (code: string) => void;
   onSequence: (sequence: string) => void;
+  onBoard: (board: string) => void;
   template: CaseTemplate | null;
 }) {
   const [overview, setOverview] = useState<CommunityOverview | null>(null);
@@ -185,7 +186,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         <section className="card"><h2>{current.case.title}</h2>
           <p className="muted">{[current.case.board, current.case.model, current.case.status].filter(Boolean).join(' · ')}</p>
           <h3>Symptoms</h3><p className="community-notes">{current.case.symptoms}</p>
-          <a className="button" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
+          <div className="button-row">
+            <a className="button" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
+            {current.case.board && <button className="button" type="button" onClick={() => onBoard(current.case.board)}>Look up board mappings</button>}
+          </div>
         </section>
         <section className="card"><h2>Current diagnosis</h2>
           {latestDiagnosis ? <><strong>{latestDiagnosis.title}</strong><p className="community-notes">{latestDiagnosis.notes}</p></>

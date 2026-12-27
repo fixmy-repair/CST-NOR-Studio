@@ -1,5 +1,5 @@
 import {
-  codeRange, communityId, communityPageSize, recordedCode, recordedSequence, recordKinds, repairResults,
+  codeRange, communityId, communityPageSize, recordedBoard, recordedCode, recordedSequence, recordKinds, repairResults,
   type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type CommunityRecord, type CommunityRepairHit,
 } from './contract';
 
@@ -21,6 +21,7 @@ const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.cr
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
 const maxBody = 16_384;
 const pageSize = communityPageSize;
+const boardMatches = "UPPER(REPLACE(REPLACE(TRIM(c.board), ' ', ''), '-', '')) = ?";
 
 class CommunityError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -111,13 +112,25 @@ function diagnosticFilter(params: URLSearchParams) {
   return { conditions, values };
 }
 
+function boardFilter(params: URLSearchParams) {
+  if (!params.has('board')) return null;
+  const board = recordedBoard(params.get('board'));
+  if (!board) throw new CommunityError('Enter a supported board revision such as EDM-044.');
+  return board.replace('-', '');
+}
+
 const evidenceColumns = `r.id, r.case_id AS caseId, c.title AS caseTitle, c.board,
       CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.title,
       r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt`;
 
 async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
   const { conditions, values } = diagnosticFilter(params);
-  if (!conditions.length) throw new CommunityError('Enter an error code or PSQ step to search evidence.');
+  const board = boardFilter(params);
+  if (board) {
+    conditions.push(boardMatches);
+    values.push(board);
+  }
+  if (!conditions.length) throw new CommunityError('Enter an error code, PSQ step, or board revision to search evidence.');
   const { results } = await db.prepare(`
     SELECT ${evidenceColumns}
     FROM community_records r JOIN community_cases c ON c.id = r.case_id
@@ -129,6 +142,7 @@ async function evidenceSearch(db: CommunitySession, params: URLSearchParams, off
 
 async function repairSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
   const { conditions, values } = diagnosticFilter(params);
+  const board = boardFilter(params);
   const result = params.get('result');
   if (result !== null && !Object.hasOwn(repairResults, result)) throw new CommunityError('Choose a valid repair result.');
   const context = conditions.length ? `
@@ -164,8 +178,10 @@ async function repairSearch(db: CommunitySession, params: URLSearchParams, offse
     SELECT ${evidenceColumns}, r.repair_result AS result, r.verification, r.notes, ${diagnostic} AS linked
     FROM community_records r JOIN community_cases c ON c.id = r.case_id ${join}
     WHERE r.kind = 'repair' AND r.hidden = 0 AND c.hidden = 0 AND (? IS NULL OR r.repair_result = ?)
+    ${board ? `AND ${boardMatches}` : ''}
     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
-  `).bind(...values, result, result, pageSize + 1, offset).all<Omit<CommunityRepairHit, 'diagnostic'> & { linked: string | null }>();
+  `).bind(...values, result, result, ...(board ? [board] : []), pageSize + 1, offset)
+    .all<Omit<CommunityRepairHit, 'diagnostic'> & { linked: string | null }>();
   return { records: results.slice(0, pageSize).map(({ linked, ...record }) => ({
     ...record, diagnostic: linked ? JSON.parse(linked) : null,
   })), more: results.length > pageSize };

@@ -14,6 +14,11 @@ it('uses the public registry and links a masked code to its board evidence', () 
   expect(board?.context).toBe('EDM-010');
   expect(board?.facts).toContain('Physical event trigger unverified.');
   expect(board?.facts.some(fact => fact.includes('R4002'))).toBe(true);
+  expect(board?.board).toEqual({ revision: 'EDM-010', diagnostics: [
+    { code: '80870001', mask: 'FFFFFFFF', basis: 'Firmware-to-pin association: candidate' },
+  ] });
+  const [memory] = findPublicResearch('8080113A', 'board');
+  expect(memory.rows[0]?.board?.diagnostics).toContainEqual(expect.objectContaining({ code: '8080113A', mask: 'FFFFFF00' }));
 });
 
 it('searches public NOR definitions and PSQ steps without a console image', () => {

@@ -1,33 +1,38 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { fetchCommunity } from '../community/client';
-import { codeRange, communityPageSize, recordedCode, recordedSequence, repairResults,
+import { codeRange, communityPageSize, recordedBoard, recordedCode, recordedSequence, repairResults,
   type CommunityRepairPage, type RepairResult } from '../community/contract';
 import { ERROR_CODES } from '../lib/codes';
 import { lookupCodeFamilyMask } from '../lib/code-search';
 
 const confirmedRepairs = ERROR_CODES.flatMap(entry => (entry.confirmedRepairs ?? []).map(repair => ({ ...repair, code: entry.code })));
 
-export default function PublicRepairOutcomes({ initialCode, initialSequence, open, onDiagnostic }: {
+export default function PublicRepairOutcomes({ initialCode, initialSequence, initialBoard, initialMask, open, onDiagnostic }: {
   initialCode: string;
   initialSequence?: string;
+  initialBoard?: string;
+  initialMask?: string;
   open: (caseId: string, recordId: string) => void;
   onDiagnostic: (code: string) => void;
 }) {
   const accepted = recordedCode(initialCode) ?? '';
   const acceptedSequence = recordedSequence(initialSequence ?? null) ?? '';
+  const acceptedBoard = recordedBoard(initialBoard ?? null) ?? initialBoard ?? '';
+  const acceptedMask = accepted && initialMask && initialMask !== 'FFFFFFFF' && codeRange(accepted, initialMask) ? initialMask : '';
   const [code, setCode] = useState(accepted);
   const [sequence, setSequence] = useState(acceptedSequence);
-  const [includeFamily, setIncludeFamily] = useState(false);
+  const [board, setBoard] = useState(acceptedBoard);
+  const [includeFamily, setIncludeFamily] = useState(!!acceptedMask);
   const [result, setResult] = useState<RepairResult | ''>('');
-  const [query, setQuery] = useState(() => ({ code: accepted, sequence: acceptedSequence, mask: '', result: '' }));
+  const [query, setQuery] = useState(() => ({ code: accepted, sequence: acceptedSequence, board: acceptedBoard, mask: acceptedMask, result: '' }));
   const [offset, setOffset] = useState(0);
   const [response, setResponse] = useState<CommunityRepairPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState('');
   const selectedCode = recordedCode(code);
-  const mask = selectedCode ? lookupCodeFamilyMask(selectedCode) : undefined;
+  const mask = selectedCode ? (selectedCode === accepted && acceptedMask ? acceptedMask : lookupCodeFamilyMask(selectedCode)) : undefined;
   const family = selectedCode && mask && mask !== 'FFFFFFFF' ? codeRange(selectedCode, mask) : null;
 
   useEffect(() => {
@@ -45,19 +50,25 @@ export default function PublicRepairOutcomes({ initialCode, initialSequence, ope
     event.preventDefault();
     const candidate = recordedCode(code);
     const step = recordedSequence(sequence);
+    const revision = recordedBoard(board);
     if ((code.trim() && !candidate) || (sequence.trim() && !step)) {
       setInvalid('Enter an eight-digit error code or a four-digit PSQ step.');
+      return;
+    }
+    if (board.trim() && !revision) {
+      setInvalid('Enter a supported board revision such as EDM-044.');
       return;
     }
     setInvalid('');
     setError('');
     setLoading(true);
     setOffset(0);
-    setQuery({ code: candidate ?? '', sequence: step ?? '', mask: includeFamily && family && mask ? mask : '', result });
+    setQuery({ code: candidate ?? '', sequence: step ?? '', board: revision ?? '', mask: includeFamily && family && mask ? mask : '', result });
   }
 
   const range = query.code ? codeRange(query.code, query.mask || 'FFFFFFFF') : null;
-  const references = confirmedRepairs.filter(repair => !range || (repair.code >= range.lower && repair.code <= range.upper));
+  const references = confirmedRepairs.filter(repair => (!query.board || recordedBoard(repair.board) === query.board)
+    && (!range || (repair.code >= range.lower && repair.code <= range.upper)));
   return <>
     <section className="card">
       <h2>Find repair outcomes</h2>
@@ -65,6 +76,7 @@ export default function PublicRepairOutcomes({ initialCode, initialSequence, ope
         <div className="research-form-grid">
           <label>Error code <input value={code} maxLength={10} onChange={event => { setCode(event.target.value); setIncludeFamily(false); }}/></label>
           <label>PSQ step <input value={sequence} maxLength={10} onChange={event => setSequence(event.target.value)}/></label>
+          <label>Board revision <input value={board} maxLength={12} placeholder="EDM-044" onChange={event => setBoard(event.target.value)}/></label>
           <label>Reported result <select value={result} onChange={event => setResult(event.target.value as RepairResult | '')}>
             <option value="">All results</option>{Object.entries(repairResults).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>

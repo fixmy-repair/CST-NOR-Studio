@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { codeRange, communityPageSize, recordKinds, type CommunityEvidencePage } from '../community/contract';
+import { codeRange, communityPageSize, recordedBoard, recordKinds, type CommunityEvidencePage, type DiagnosticSearch } from '../community/contract';
 import { fetchCommunity } from '../community/client';
 
-type EvidenceSearch = { code?: string; mask?: string; sequence?: string };
-
-export default function PublicCaseEvidence({ code, mask, sequence, open }: EvidenceSearch & {
+export default function PublicCaseEvidence({ code, mask, sequence, board: initialBoard, initialFamily = false, open }: DiagnosticSearch & {
+  initialFamily?: boolean;
   open: (caseId: string, recordId: string) => void;
 }) {
-  const [useFamily, setUseFamily] = useState(false);
+  const [useFamily, setUseFamily] = useState(initialFamily);
+  const [board, setBoard] = useState(initialBoard ?? '');
   const [matchStep, setMatchStep] = useState(!!sequence);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CommunityEvidencePage | null>(null);
@@ -36,10 +36,16 @@ export default function PublicCaseEvidence({ code, mask, sequence, open }: Evide
   }, [query, offset]);
 
   function search() {
+    const revision = recordedBoard(board);
+    if (board.trim() && !revision) {
+      setError('Enter a supported board revision such as EDM-044.');
+      return;
+    }
     const params = new URLSearchParams({ view: 'evidence' });
     if (code) params.set('code', code);
     if (useFamily && family && mask) params.set('mask', mask);
     if (sequence && (!code || matchStep)) params.set('sequence', sequence);
+    if (revision) params.set('board', revision);
     setOffset(0);
     setError('');
     setResults(null);
@@ -55,19 +61,23 @@ export default function PublicCaseEvidence({ code, mask, sequence, open }: Evide
 
   return <section className="card public-case-evidence" aria-label="Matching case evidence">
     <h2>Matching case evidence</h2>
-    <div className="button-row">
-      {family && <label className="checkline">
-        <input type="checkbox" checked={useFamily} onChange={event => { setUseFamily(event.target.checked); reset(); }}/>
-        Include code family <code>{family.lower}–{family.upper}</code>
-      </label>}
-      {code && sequence && <label className="checkline">
-        <input type="checkbox" checked={matchStep} onChange={event => { setMatchStep(event.target.checked); reset(); }}/>
-        Same record includes PSQ <code>{sequence}</code>
-      </label>}
-      {!query && <button type="button" className="button" onClick={search}>
-        Search public evidence for <code>{code ?? `PSQ ${sequence}`}</code>
-      </button>}
-    </div>
+    <form className="research-case-form" onSubmit={event => { event.preventDefault(); search(); }}>
+      <label>Board revision <input value={board} maxLength={12} placeholder="EDM-044"
+        onChange={event => { setBoard(event.target.value); reset(); }}/></label>
+      <div className="button-row">
+        {family && <label className="checkline">
+          <input type="checkbox" checked={useFamily} onChange={event => { setUseFamily(event.target.checked); reset(); }}/>
+          Include code family <code>{family.lower}–{family.upper}</code>
+        </label>}
+        {code && sequence && <label className="checkline">
+          <input type="checkbox" checked={matchStep} onChange={event => { setMatchStep(event.target.checked); reset(); }}/>
+          Same record includes PSQ <code>{sequence}</code>
+        </label>}
+        {!query && <button type="submit" className="button" disabled={!code && !sequence && !board.trim()}>
+          Search public evidence{(code || sequence) && <> for <code>{code ?? `PSQ ${sequence}`}</code></>}
+        </button>}
+      </div>
+    </form>
     {loading && <p role="status">Searching public evidence…</p>}
     {error && <p className="research-alert" role="alert">{error}{' '}
       <button type="button" className="text-button" onClick={() => { reset(); }}>Reset search</button>
