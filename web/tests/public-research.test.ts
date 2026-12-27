@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { lookupCodeFamilyMask } from '../src/lib/code-search';
 import { findPublicResearch, norRecordFieldQuery } from '../src/lib/public-research';
+import { fieldCatalogRevision, norFieldEvidence, norFieldKey, norFieldResearchUrl, publicFieldCatalogPath } from '../src/lib/nor-field-reference';
 
 it('keeps family search available when an exact code has its own catalog entry', () => {
   expect(lookupCodeFamilyMask('80871055')).toBe('FFFFFF00');
@@ -36,6 +37,26 @@ it('links a NOR record to the catalog fields for that exact slot', () => {
   expect(fields.rows.map(row => row.title)).toContain('errorManagerSlot01PowerSequenceStepIdRaw');
   expect(fields.rows.every(row => row.title.startsWith(query!))).toBe(true);
   expect(norRecordFieldQuery({ ...location, virtualOffset: 0x0B40 })).toBeUndefined();
+});
+
+it('shares one definition even when multiple NOR fields have the same offset', () => {
+  const key = norFieldKey(0x3d40, 'regmgrVideooutHdmiHistory2ChangeTokenRaw1640');
+  expect(findPublicResearch('0x3D40', 'field')[0].rows.length).toBeGreaterThan(1);
+  expect(findPublicResearch(key, 'field')[0].rows.map(row => row.id)).toEqual([key]);
+  const url = new URL(norFieldResearchUrl(key), 'https://example.test');
+  expect(url.searchParams.get('q')).toBe(key);
+  expect(url.searchParams.get('scope')).toBe('field');
+  expect(norFieldEvidence(key)).toBeUndefined();
+  expect(norFieldEvidence(norFieldKey(0x62, 'hdmiTransmitterTypeRaw62'))).toMatch(/\/hdmi-profile\.md$/);
+});
+
+it('links to the deployed catalog commit only when its receipt matches the bundled fields', () => {
+  const hash = 'a'.repeat(64);
+  const source = { kind: 'github', repository: 'fixmy-repair/CST-NOR-Studio', commit: 'b'.repeat(40) };
+  const receipt = { version: 1, files: { [publicFieldCatalogPath]: hash }, source };
+  expect(fieldCatalogRevision(receipt, hash)).toBe(`https://github.com/${source.repository}/blob/${source.commit}/web/${publicFieldCatalogPath}`);
+  expect(fieldCatalogRevision(receipt, 'c'.repeat(64))).toBeUndefined();
+  expect(fieldCatalogRevision({ ...receipt, source: { ...source, repository: 'third-party/stale' } }, hash)).toBeUndefined();
 });
 
 it('does not generalize a board mapping to another revision', () => {

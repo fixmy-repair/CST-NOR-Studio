@@ -12,6 +12,7 @@ import { openCompanionUrl, usesSafariExtension } from '../lib/safariCompanion';
 import { InstallApp } from './InstallApp';
 import { ErrorManagerPanel, type ErrorManagerBank } from './ErrorManagerPanel';
 import type { NorResearchLocation } from '../lib/public-research';
+import { norFieldKey } from '../lib/nor-field-reference';
 import { WirelessAddressRepair } from './WirelessAddressRepair';
 import { HdmiConverter } from './HdmiConverter';
 import type { Chip } from '../lib/ch341a';
@@ -83,7 +84,7 @@ export default function App(){
   const [workspace,setWorkspace]=useState<Workspace>(() => hostedResearch || (typeof location !== 'undefined' && location.hash === '#research') ? 'Research' : 'NOR Editor');
   const [researchAccessKey,setResearchAccessKey]=useState('');
   const [researchCapture,setResearchCapture]=useState<DiagnosticDraft | null>(null);
-  const [researchLookup,setResearchLookup]=useState<{code: string; origin: ResearchOrigin; sequence?: string; nor?: NorResearchLocation} | null>(null);
+  const [researchLookup,setResearchLookup]=useState<{code: string; origin: ResearchOrigin; sequence?: string; nor?: NorResearchLocation; field?: string} | null>(null);
   const [tab,setTab]=useState<NorTab>('Overview');
   const [report,setReport]=useState<NorReport|null>(null);
   const [comparison,setComparison]=useState<NorComparison|null>(null);
@@ -295,6 +296,11 @@ export default function App(){
     setWorkspace('Research');
   }
 
+  function openFieldResearch(offset: number, name: string) {
+    setResearchLookup({ code: '', origin: 'NOR Editor', field: norFieldKey(offset, name) });
+    setWorkspace('Research');
+  }
+
   function selectWorkspace(name: Workspace) {
     if (name === 'Research' && workspace !== 'Research') setResearchLookup(null);
     setWorkspace(name);
@@ -314,7 +320,7 @@ export default function App(){
       label: name, icon: tabIcons[name], open: () => selectWorkspace(name),
     })),
     back: researchLookup ? {
-      label: `Back to ${researchBackLabels[researchLookup.origin]}`,
+      label: researchLookup.field ? 'Back to Field explorer' : `Back to ${researchBackLabels[researchLookup.origin]}`,
       open: () => setWorkspace(researchLookup.origin),
     } : undefined,
   };
@@ -363,7 +369,7 @@ export default function App(){
           </dl>
         </section>}
         {tab==='Banks'&&<section className="card"><div className="card-head"><h2><FileDiff size={18}/> Independent bank selectors</h2></div><div className="table-wrap"><table><thead><tr><th>Virtual range</th><th>Selector NOR offset</th><th>Raw</th><th>Active physical copy</th><th>Backing offset</th></tr></thead><tbody>{report.BankSelections.map(s=><tr key={s.VirtualOffset}><td><code>{hex(s.VirtualOffset,4)} + {hex(s.Length,4)}</code></td><td><code>{hex(s.StatusPhysicalAddress)}</code></td><td><code>{hex(s.Status,2)}</code></td><td>{s.ActiveBank}</td><td><code>{hex(s.ActivePhysicalOffset)}</code></td></tr>)}</tbody></table></div><TabWarnings checks={report.ValidationChecks} categories={['NVS banking']}/></section>}
-        {tab==='Fields'&&<section className="card"><div className="card-head"><h2><Database size={18}/> Field explorer</h2><span className="muted">{visibleFields.length.toLocaleString()} matches</span></div><div className="search-box"><Search size={16}/><input aria-label="Search fields" placeholder="Search names, partitions, or NVS offsets" value={fieldQuery} onChange={event=>{setFieldQuery(event.target.value);setFieldPage(0);}}/></div><div className="table-wrap"><table><thead><tr><th>NVS</th><th>Field</th><th>Partition</th><th>Raw bytes</th><th>Confidence</th></tr></thead><tbody>{rows.map((f,index)=><tr key={f.FieldName+'-'+f.VirtualOffset+'-'+index}><td><code>{hex(f.VirtualOffset,4)}</code></td><td title={f.DataTypeAndEndianness}>{f.FieldName}</td><td>{f.Partition}</td><td><code className="raw-cell" title={`${f.Width} bytes`}>{rawPreview(f.RawHex)}</code></td><td><span className="confidence" title={f.EvidenceNote}>{f.Confidence}</span></td></tr>)}</tbody></table></div><div className="pager"><button className="button" disabled={!fieldPage} onClick={()=>setFieldPage(p=>p-1)}>Previous</button><span>Page {fieldPage+1} of {Math.max(1,Math.ceil(visibleFields.length/75))}</span><button className="button" disabled={(fieldPage+1)*75>=visibleFields.length} onClick={()=>setFieldPage(p=>p+1)}>Next</button></div></section>}
+        {tab==='Fields'&&<section className="card"><div className="card-head"><h2><Database size={18}/> Field explorer</h2><span className="muted">{visibleFields.length.toLocaleString()} matches</span></div><div className="search-box"><Search size={16}/><input aria-label="Search fields" placeholder="Search names, partitions, or NVS offsets" value={fieldQuery} onChange={event=>{setFieldQuery(event.target.value);setFieldPage(0);}}/></div><div className="table-wrap"><table><thead><tr><th>NVS</th><th>Field</th><th>Partition</th><th>Raw bytes</th><th>Confidence</th></tr></thead><tbody>{rows.map((f,index)=><tr key={f.FieldName+'-'+f.VirtualOffset+'-'+index}><td><code>{hex(f.VirtualOffset,4)}</code></td><td title={f.DataTypeAndEndianness}><button className="text-button" type="button" onClick={()=>openFieldResearch(f.VirtualOffset,f.FieldName)}>{f.FieldName}</button></td><td>{f.Partition}</td><td><code className="raw-cell" title={`${f.Width} bytes`}>{rawPreview(f.RawHex)}</code></td><td><span className="confidence" title={f.EvidenceNote}>{f.Confidence}</span></td></tr>)}</tbody></table></div><div className="pager"><button className="button" disabled={!fieldPage} onClick={()=>setFieldPage(p=>p-1)}>Previous</button><span>Page {fieldPage+1} of {Math.max(1,Math.ceil(visibleFields.length/75))}</span><button className="button" disabled={(fieldPage+1)*75>=visibleFields.length} onClick={()=>setFieldPage(p=>p+1)}>Next</button></div></section>}
         {tab==='Video output'&&<section className="card"><div className="card-head"><h2><Monitor size={18}/> Video output preference</h2></div><div className="video-mode-summary"><div><small>STORED RESOLUTION PREFERENCE</small><strong>{report.VideoOutput.Active.Label}</strong><span>Selected from {report.VideoOutput.ActiveBank} · selector {hex(report.VideoOutput.SelectorRaw,2)}</span></div></div><div className="table-wrap"><table><thead><tr><th>Physical copy</th><th>NOR offset</th><th>Raw little-endian</th><th>Decoded preference</th></tr></thead><tbody><tr><td>Primary/A {report.VideoOutput.ActiveBank==='Primary/A'?'· selected':''}</td><td><code>0x1C9048</code></td><td><code>{report.VideoOutput.Primary.RawHex}</code></td><td>{report.VideoOutput.Primary.Label}</td></tr><tr><td>Alternate/B {report.VideoOutput.ActiveBank==='Alternate/B'?'· selected':''}</td><td><code>0x1CC048</code></td><td><code>{report.VideoOutput.Alternate.RawHex}</code></td><td>{report.VideoOutput.Alternate.Label}</td></tr></tbody></table></div>{!report.VideoOutput.CopiesAgree&&<p className="notice danger-notice">The two OSAREA copies store different video preferences.</p>}</section>}
         {tab==='Thermal'&&<section className="card">
           <div className="card-head"><h2><Thermometer size={18}/> Thermal zones</h2></div>
@@ -523,12 +529,12 @@ export default function App(){
         <ErrorCodesPanel query={codeQuery} onSearch={setCodeQuery} onResearch={code=>openResearch(code,'Error Codes')}/>
       </Suspense>}
       {workspace==='Research'&&ResearchWorkspace&&<Suspense fallback={openingResearch}>
-        <ResearchWorkspace {...researchProps} initialCode={researchLookup?.code ?? researchCapture?.fields.code ?? hostedResearchCode ?? ''} accessKey={researchAccessKey}
+        <ResearchWorkspace {...researchProps} initialField={researchLookup?.field} initialCode={researchLookup?.code ?? researchCapture?.fields.code ?? hostedResearchCode ?? ''} accessKey={researchAccessKey}
           captureDraft={researchCapture} onClearCapture={() => setResearchCapture(null)}
           setAccessKey={setResearchAccessKey} hosted={hostedResearch} onOpenNor={file=>void task(()=>openFile(file))}/>
       </Suspense>}
       {workspace==='Research'&&PublicResearch&&<Suspense fallback={openingResearch}>
-        <PublicResearch {...researchProps} initialCode={researchLookup?.code ?? ''} initialSequence={researchLookup?.sequence} nor={researchLookup?.nor}
+        <PublicResearch {...researchProps} initialField={researchLookup?.field} initialCode={researchLookup?.code ?? ''} initialSequence={researchLookup?.sequence} nor={researchLookup?.nor}
           onDiagnostic={code=>{setCodeQuery(code);setWorkspace('Error Codes');}}/>
       </Suspense>}
       {workspace==='Hardware Guide'&&<div className="guide-grid">{[['NOR / CH341A',Cable,'Read twice, compare, and keep the original before a write. Verify chip voltage with a meter.'],['HDMI transmitter',Monitor,'Conversions can change a matching stored VERDE profile to FLAVA3 while preserving the USB-C controller profile.'],['Wireless',Radio,'WLAN MAC, Bluetooth addresses, DPD calibration, and bond records are separate data.'],['GDDR6',Bluetooth,'Memory-rail controls and G6AREA are not established as a vendor swap recipe.'],['Onboard NAND / SSD',HardDrive,'Physical NANDs, logical groups, controller firmware, and binding remain separate research problems.']].map(([title,Icon,body])=>{const Component=Icon as typeof Cable;return <section className="card guide-card" key={title as string}><Component size={24}/><h2>{title as string}</h2><p>{body as string}</p></section>;})}</div>}

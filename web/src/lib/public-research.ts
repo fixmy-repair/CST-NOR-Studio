@@ -2,6 +2,7 @@ import fields from '../generated/fields.json';
 import boards from '../generated/public-board-mappings.json';
 import { psqSteps } from '../generated/error-manager-context.json';
 import { searchErrorCodes } from './code-search';
+import { isNorFieldKey, norFieldKey } from './nor-field-reference';
 import {
   callbacksForCode, callbacksForImage, callbacksForStep, describeCallbacks, firmwareMatches, firmwareName,
   indexedSteps, matchesPublishedCode, publicEmc, type PublicCallback, type PublicEvidenceReference,
@@ -105,6 +106,7 @@ function replayRows(query: string, diagnosticCode: string): PublicFinding[] {
 
 export function findPublicResearch(input: string, scope: PublicResearchScope): { kind: PublicResearchKind; rows: PublicFinding[] }[] {
   const query = input.trim().toLowerCase();
+  const exactField = isNorFieldKey(query);
   const hex = codeHex(input);
   const diagnosticCode = /^[\dA-F]{8}$/.test(hex) ? hex : '';
   const groups: { kind: PublicResearchKind; rows: PublicFinding[] }[] = [];
@@ -144,9 +146,11 @@ export function findPublicResearch(input: string, scope: PublicResearchScope): {
   });
   if (scope === 'all' || scope === 'field') groups.push({
     kind: 'field',
-    rows: fields.filter(field => contains(query, field.field_name, field.partition, field.virtual_offset, field.data_type_and_endianness) ||
-      /^[\dA-F]{4}$/.test(hex) && codeValue(hex) === codeValue(field.virtual_offset)).map(field => ({
-      id: `${field.virtual_offset}:${field.field_name}`, title: field.field_name,
+    rows: fields.filter(field => exactField
+      ? norFieldKey(codeValue(field.virtual_offset), field.field_name).toLowerCase() === query
+      : contains(query, field.field_name, field.partition, field.virtual_offset, field.data_type_and_endianness) ||
+        /^[\dA-F]{4}$/.test(hex) && codeValue(hex) === codeValue(field.virtual_offset)).map(field => ({
+      id: norFieldKey(codeValue(field.virtual_offset), field.field_name), title: field.field_name,
       context: `${field.partition} · ${field.virtual_offset} · ${Number.parseInt(field.width, 16)} bytes`,
       facts: [field.data_type_and_endianness, field.access_direction, field.evidence_classification],
     })),

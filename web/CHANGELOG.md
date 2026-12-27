@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Open a field’s research definition from the NOR Field explorer. Public definitions have permalinks and link to the matching catalog revision and available GitHub evidence.
 - Workbench releases publish a catalog receipt with the source revision and SHA-256 for the catalog and decoder files used in the build.
 - Reviewed case publications can include selected bench readings with their recorded values, units, test conditions, and source citation.
 - Compare public cases by error code, PSQ step, or both in the same record. Matches show their original observations, evidence citations, and correction status, with a link to share the comparison.

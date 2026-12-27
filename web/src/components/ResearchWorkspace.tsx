@@ -89,8 +89,9 @@ type Workspace = {
   search: ResearchResults | null;
 };
 
-export default function ResearchWorkspace({ initialCode, accessKey, setAccessKey, onOpenNor, captureDraft, onClearCapture, hosted = false, tools, back }: ResearchShellActions & {
+export default function ResearchWorkspace({ initialCode, initialField, accessKey, setAccessKey, onOpenNor, captureDraft, onClearCapture, hosted = false, tools, back }: ResearchShellActions & {
   initialCode: string;
+  initialField?: string;
   accessKey: string;
   setAccessKey: (key: string) => void;
   onOpenNor: (file: File) => void;
@@ -98,10 +99,11 @@ export default function ResearchWorkspace({ initialCode, accessKey, setAccessKey
   onClearCapture: () => void;
   hosted?: boolean;
 }) {
-  const [section, setSection] = useState<ResearchSection>(initialCode ? 'error' : 'overview');
-  const [searchText, setSearchText] = useState(initialCode);
-  const [searchScope, setSearchScope] = useState<ResearchScope>('all');
-  const [query, setQuery] = useState<ResearchSearch | undefined>(() => initialCode ? { text: initialCode, scope: 'all' } : undefined);
+  const [section, setSection] = useState<ResearchSection>(initialCode || initialField ? 'error' : 'overview');
+  const [searchText, setSearchText] = useState(initialField || initialCode);
+  const [searchScope, setSearchScope] = useState<ResearchScope>(initialField ? 'nor_field' : 'all');
+  const [query, setQuery] = useState<ResearchSearch | undefined>(() => initialField ? { text: initialField, scope: 'nor_field' }
+    : initialCode ? { text: initialCode, scope: 'all' } : undefined);
   const [diagnosticCode, setDiagnosticCode] = useState('');
   const [returnDiagnosticCode, setReturnDiagnosticCode] = useState('');
   const [caseId, setCaseId] = useState('');

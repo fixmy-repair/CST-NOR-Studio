@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
 import { findPublicResearch, norRecordFieldQuery, publicResearchLabels, type NorResearchLocation, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
@@ -11,6 +11,9 @@ import { lookupCodeFamilyMask } from '../lib/code-search';
 import { lookupErrorManagerCode } from '../lib/codes';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
+import { fieldCatalogRevision, isNorFieldKey, norFieldEvidence, norFieldResearchUrl } from '../lib/nor-field-reference';
+
+declare const __CST_FIELD_CATALOG_SHA256__: string;
 
 const pageSize = 12;
 const evidenceRepository = 'https://github.com/fixmy-repair/CST-NOR-Studio/tree/main/docs/evidence';
@@ -45,9 +48,10 @@ const toolkitItems = [
   { id: 'replay', label: 'Replay evidence', icon: FlaskConical, description: 'Find observations by EMC build, diagnostic code, or PSQ step.' },
 ] as const;
 
-export default function PublicResearch({ initialCode, initialSequence, nor, onDiagnostic, tools, back }: ResearchShellActions & {
+export default function PublicResearch({ initialCode, initialSequence, initialField, nor, onDiagnostic, tools, back }: ResearchShellActions & {
   initialCode: string;
   initialSequence?: string;
+  initialField?: string;
   nor?: NorResearchLocation;
   onDiagnostic: (code: string) => void;
 }) {
@@ -77,8 +81,9 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         board: recordedBoard(board ?? null) ?? board, mask: code && mask && codeRange(code, mask) ? mask : undefined },
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
-  const [query, setQuery] = useState(initialCode || (landing.caseId ? '' : landing.query));
+  const [query, setQuery] = useState(initialField || initialCode || (landing.caseId ? '' : landing.query));
   const [section, setSection] = useState<Section>(() => {
+    if (initialField) return 'field';
     if (initialCode) return 'all';
     if (landing.caseId) return 'cases';
     return landing.comparison ? 'compare' : landing.scope ?? 'overview';
@@ -94,6 +99,18 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
     || section === 'evidence' || section === 'templates' || section === 'repairs' ? null : section;
   const results = useMemo(() => scope ? findPublicResearch(query, scope).filter(group => group.rows.length) : [], [query, scope]);
+  const [fieldCatalogUrl, setFieldCatalogUrl] = useState<string>();
+  const hasFieldResults = results.some(group => group.kind === 'field');
+  useEffect(() => {
+    if (!hasFieldResults || fieldCatalogUrl || typeof __CST_FIELD_CATALOG_SHA256__ === 'undefined') return;
+    const controller = new AbortController();
+    void fetch('/catalog-release.json', { cache: 'no-store', signal: controller.signal }).then(async response => {
+      if (!response.ok) return;
+      const url = fieldCatalogRevision(await response.json(), __CST_FIELD_CATALOG_SHA256__);
+      if (url && !controller.signal.aborted) setFieldCatalogUrl(url);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [hasFieldResults, fieldCatalogUrl]);
 
   function navigate(next: Section) {
     if (section === next) return;
@@ -220,8 +237,10 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         <div className="card-head"><h2>{publicResearchLabels[kind]}</h2>
           {rows.length > limit && <small>{limit} of {rows.length.toLocaleString()}</small>}
         </div>
-        <ul className="public-research-results">{rows.slice(0, limit).map(row => <li key={row.id}>
-          <details>
+        <ul className="public-research-results">{rows.slice(0, limit).map(row => {
+          const evidence = kind === 'field' ? norFieldEvidence(row.id) : undefined;
+          return <li key={row.id}>
+          <details open={kind === 'field' && isNorFieldKey(query) ? true : undefined}>
             <summary><strong>{row.title}</strong><small>{row.context}</small></summary>
             {!!row.facts.length && <ul className="public-research-facts">{row.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
             {!!row.board?.diagnostics.length && <details>
@@ -253,6 +272,11 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
               </table>
             </div>}
             {row.source && <p className="muted">{row.source}</p>}
+            {kind === 'field' && <div className="button-row">
+              <a className="button" href={norFieldResearchUrl(row.id)}>Field permalink</a>
+              {fieldCatalogUrl && <a className="button" href={fieldCatalogUrl} target="_blank" rel="noopener noreferrer">Catalog revision <ArrowUpRight size={15}/></a>}
+              {evidence && <a className="button" href={evidence} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
+            </div>}
             {row.board && <a className="button" href={boardMappingSource} target="_blank" rel="noopener noreferrer">
               Board mapping evidence <ArrowUpRight size={15}/>
             </a>}
@@ -269,7 +293,7 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
                 onClick={() => openFinding(link.scope, link.query)}>{link.label}</button>)}
             </div>}
           </details>
-        </li>)}</ul>
+        </li>; })}</ul>
       </section>)}
       {hasMore && <button className="button research-fit" type="button" onClick={() => setLimit(value => value + pageSize)}>Show more results</button>}
     </ResearchNavigation>
