@@ -132,6 +132,16 @@ function boardFilter(params: URLSearchParams) {
   return board.replace('-', '');
 }
 
+function caseDiagnosticFilter(params: URLSearchParams) {
+  const code = (params.get('code') ?? '').trim().slice(0, 10).replace(/^0x/i, '').toUpperCase();
+  const sequence = (params.get('sequence') ?? '').trim().slice(0, 10).replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
+  const conditions: string[] = [];
+  const values: string[] = [];
+  if (code) { conditions.push('instr(r.code, ?)'); values.push(code); }
+  if (sequence) { conditions.push('instr(r.sequence, ?)'); values.push(sequence); }
+  return { conditions, values };
+}
+
 const superseded = `EXISTS (
   SELECT 1 FROM community_archived_links l JOIN community_records correction ON correction.id = l.record_id
   WHERE l.target_id = r.id AND l.relation = 'supersedes' AND correction.hidden = 0 AND correction.case_id = r.case_id
@@ -140,6 +150,16 @@ const reviewedRelation = "COALESCE(NULLIF(l.reviewed_relation, ''), l.relation)"
 const evidenceColumns = `r.id, r.case_id AS caseId, c.title AS caseTitle, c.board,
       CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.title,
       r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt, ${superseded} AS superseded`;
+
+const caseEvidence = `(SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
+  ORDER BY instr(source,'https://github.com/fixmy-repair/CST-NOR-Studio/blob/') <> 1, created_at, id LIMIT 1)`;
+const caseDiagnostics = `
+  (SELECT json_group_array(DISTINCT r.code) FROM community_records r WHERE r.case_id=c.id AND r.hidden=0 AND r.code<>'') AS codesJson,
+  (SELECT json_group_array(DISTINCT r.sequence) FROM community_records r WHERE r.case_id=c.id AND r.hidden=0 AND r.sequence<>'') AS sequencesJson`;
+
+function decodeCaseDiagnostics<T extends { codesJson: string; sequencesJson: string }>({ codesJson, sequencesJson, ...item }: T) {
+  return { ...item, codes: JSON.parse(codesJson) as string[], sequences: JSON.parse(sequencesJson) as string[] };
+}
 
 async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
   const { conditions, values } = diagnosticFilter(params);
@@ -155,6 +175,21 @@ async function evidenceSearch(db: CommunitySession, params: URLSearchParams, off
     WHERE r.hidden = 0 AND c.hidden = 0 AND ${conditions.join(' AND ')}
     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
   `).bind(...values, pageSize + 1, offset).all<CommunityEvidenceHit>();
+  return { records: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
+async function evidenceLibrary(db: CommunitySession, params: URLSearchParams, offset: number) {
+  const q = (params.get('q') ?? '').trim().slice(0, 120).toLowerCase();
+  const code = (params.get('code') ?? '').trim().slice(0, 10).replace(/^0x/i, '').toUpperCase();
+  const sequence = (params.get('sequence') ?? '').trim().slice(0, 10).replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
+  const { results } = await db.prepare(`SELECT ${evidenceColumns}
+    FROM community_records r JOIN community_cases c ON c.id = r.case_id
+    WHERE r.hidden = 0 AND c.hidden = 0
+      AND (? = '' OR instr(lower(c.title), ?) OR instr(lower(c.board), ?) OR instr(lower(r.title), ?)
+          OR instr(lower(r.notes), ?) OR instr(lower(r.classification), ?))
+      AND (? = '' OR instr(r.code, ?)) AND (? = '' OR instr(r.sequence, ?))
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?`)
+    .bind(q,q,q,q,q,q,code,code,sequence,sequence,pageSize + 1,offset).all<CommunityEvidenceHit>();
   return { records: results.slice(0, pageSize), more: results.length > pageSize };
 }
 
@@ -264,8 +299,10 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
   }
   if (!Object.hasOwn(comparisonModes, mode)) throw new CommunityError('Choose a valid diagnostic match.');
   const rank = comparisonRank[mode as ComparisonMode];
-  const { results: cases } = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c
-    WHERE c.id IN (?, ?) AND c.hidden = 0 ORDER BY (c.id = ?) DESC`).bind(left, right, left).all<CommunityCase>();
+  const { results: selected } = await db.prepare(`SELECT ${caseColumns}, ${recordCount}, c.edition, ${caseDiagnostics} FROM community_cases c
+    WHERE c.id IN (?, ?) AND c.hidden = 0 ORDER BY (c.id = ?) DESC`).bind(left, right, left)
+    .all<CommunityCase & { codesJson: string; sequencesJson: string }>();
+  const cases = selected.map(decodeCaseDiagnostics);
   if (cases.length !== 2) throw new CommunityError('A case is unavailable.', 404);
 
   const [diagnostics, leftBench, rightBench] = await Promise.all([db.prepare(`
@@ -327,6 +364,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'library') return response(await evidenceLibrary(db, searchParams, offset));
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'status') {
@@ -340,8 +378,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
         const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount}, c.edition, c.board_notes AS boardNotes,
           (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence,
-          (SELECT source FROM community_records WHERE case_id=c.id AND hidden=0 AND source<>''
-            ORDER BY instr(source,'https://github.com/fixmy-repair/CST-NOR-Studio/blob/') <> 1, created_at, id LIMIT 1) AS evidence
+          ${caseEvidence} AS evidence
           FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
@@ -394,8 +431,9 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120).toLowerCase();
-      const { conditions, values } = diagnosticFilter(searchParams);
-      const board = boardFilter(searchParams);
+      const caseView = searchParams.get('view') === 'cases';
+      const { conditions, values } = caseView ? caseDiagnosticFilter(searchParams) : diagnosticFilter(searchParams);
+      const board = caseView ? (searchParams.get('board') ?? '').trim().slice(0, 12).toUpperCase() : boardFilter(searchParams);
       const status = searchParams.get('status');
       if (status && !communityCaseStatuses.some(value => value === status)) throw new CommunityError('Choose a valid case status.');
       const queryRecordMatch = `EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND
@@ -404,15 +442,15 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         OR instr(lower(c.model), ?) OR instr(lower(c.symptoms), ?) OR instr(lower(c.board_notes), ?) OR ${queryRecordMatch})`;
       const query = [term, term, term, term, term, term, term, term, recordedCode(term), recordedSequence(term)];
       const { results } = await db.prepare(`
-        SELECT ${caseColumns}, ${recordCount}, COUNT(*) OVER() AS matching,
+        SELECT ${caseColumns}, ${recordCount}, COUNT(*) OVER() AS matching, c.edition, ${caseEvidence} AS evidence, ${caseDiagnostics},
           (SELECT r.code ${lastDiagnostic}) AS code, (SELECT r.sequence ${lastDiagnostic}) AS sequence
         FROM community_cases c WHERE c.hidden = 0 AND ${searchCaseMatch}
-        ${board ? `AND ${boardMatches}` : ''}
+        ${board ? (caseView ? 'AND instr(upper(c.board), ?)' : `AND ${boardMatches}`) : ''}
         ${status ? 'AND c.status = ?' : ''}
         ${conditions.length ? `AND EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND ${conditions.join(' AND ')})` : ''}
         ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?
       `).bind(...query, ...(board ? [board] : []), ...(status ? [status] : []), ...values, pageSize + 1, offset)
-        .all<CommunityCase & { matching: number }>();
+        .all<CommunityCase & { matching: number; codesJson: string; sequencesJson: string }>();
       const counts = await db.prepare(`
         SELECT (SELECT COUNT(*) FROM community_cases WHERE hidden = 0) AS cases, COUNT(*) AS records,
           COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs, COUNT(*) FILTER(WHERE r.source <> '') AS backed
@@ -420,7 +458,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         WHERE r.hidden = 0 AND c.hidden = 0
       `).first();
       const matching = results[0]?.matching ?? 0;
-      const cases = results.slice(0, pageSize).map(({ matching: _matching, ...item }) => item);
+      const cases = results.slice(0, pageSize).map(({ matching: _matching, ...item }) => decodeCaseDiagnostics(item));
       const extras = searchParams.get('view') === 'overview' ? await overviewDetails(db) : {};
       return response({ cases, counts, matching, more: results.length > pageSize, ...extras });
     }

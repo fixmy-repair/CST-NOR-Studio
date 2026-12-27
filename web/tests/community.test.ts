@@ -64,6 +64,7 @@ it('keeps anonymous reports pending and releases only the reviewed text and cite
   const { id } = await draft.json();
   expect((await get(`?case=${id}`)).status).toBe(404);
   expect((await (await get('?q=Pending')).json()).counts.cases).toBe(0);
+  expect(await (await get('?view=library&q=Pending')).json()).toMatchObject({ records: [] });
   const evidence = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/reviewed-example.md';
   const date = '2026-12-26T00:00:00.000Z';
   const record = { id: crypto.randomUUID(), caseId: id, kind: 'evidence', title: 'Reviewed evidence',
@@ -99,6 +100,13 @@ it('combines case filters with diagnostics from the same record and returns over
     matching: 1, cases: [{ id }],
   });
   expect(await (await get('?code=80810001&sequence=204A')).json()).toMatchObject({ matching: 0, cases: [] });
+  expect(await (await get('?view=cases&board=EDM-01&code=8081&sequence=203')).json()).toMatchObject({
+    matching: 1, cases: [{ id, codes: expect.arrayContaining(['80810001', '80871055']), sequences: expect.arrayContaining(['2039', '204A']) }],
+  });
+  expect(await (await get('?view=cases&code=8081&sequence=204')).json()).toMatchObject({ matching: 0, cases: [] });
+  expect(await (await get('?view=library&q=recorded&code=8081&sequence=203')).json()).toMatchObject({
+    records: [{ caseId: id, code: '80810001', sequence: '2039' }], more: false,
+  });
   expect(await (await get('?q=unrelated phrase')).json()).toMatchObject({ matching: 0, cases: [] });
   expect(await (await get('?view=overview')).json()).toMatchObject({
     caseStatusCounts: { investigating: 1, resolved: 0 },

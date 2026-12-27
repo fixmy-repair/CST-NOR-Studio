@@ -14,13 +14,18 @@ export default function ResearchDialog({ title, children, busy = false, onClose 
     element.showModal();
     return () => element.close();
   }, []);
-  return <dialog ref={dialog} className="research-dialog" aria-label={title} onCancel={event => {
+  return <dialog ref={dialog} className="dialog research-dialog" aria-label={title} onClick={event => {
+    if (!busy && event.target === event.currentTarget) {
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+    }
+  }} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
   }}>
-    <div className="research-dialog-heading">
+    <div className="dialog-head">
       <h2>{title}</h2>
-      <button className="button" type="button" aria-label="Close dialog" disabled={busy} onClick={onClose}><X size={18}/></button>
+      <button className="icon-btn" type="button" aria-label="Close dialog" disabled={busy} onClick={onClose}><X size={20}/></button>
     </div>
     {children}
   </dialog>;

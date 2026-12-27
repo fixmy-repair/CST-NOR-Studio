@@ -46,32 +46,30 @@ export default function PublicCaseTemplates({ builtIn, saved, onSave, onUse }: {
     }
   }
   return <>
-    <header className="research-page-heading research-template-heading">
+    <div className="pagehead">
       <div><h1>Case templates</h1><p>Reusable starting points for repeatable bench investigations.</p></div>
-      <button type="button" className="button primary" disabled={saved.length >= 50}
+      <button type="button" className="btn primary" disabled={saved.length >= 50}
         onClick={() => choose(null)}><Plus size={16}/> Create template</button>
-    </header>
-    <div className="research-template-grid">
-      {[...builtIn, ...saved].map(template => <article className="card research-template-card" key={template.id}>
-        <span className="research-stat-icon"><Layers size={20} aria-hidden="true"/></span>
+    </div>
+    <div className="card-grid">
+      {[...builtIn, ...saved].map(template => <article className="panel template" key={template.id}>
+        <div className="record-top"><span className="stat-icon purple"><Layers size={21} aria-hidden="true"/></span>
+          {saved.includes(template) && <button type="button" className="btn" onClick={() => choose(template)}>Edit</button>}</div>
         <h2>{template.name}</h2>
-        <p>{template.boardNotes || template.symptoms || 'Free-form research notes and observations.'}</p>
-        <div className="button-row">
-          <button type="button" className="button" aria-label={`Use template ${template.name}`} onClick={() => onUse(template)}>Use template</button>
-          {saved.includes(template) && <button type="button" className="button" onClick={() => choose(template)}>Edit</button>}
-        </div>
+        <p>{template.boardNotes || 'Free-form research notes and observations.'}</p>
+        <button type="button" className="btn" aria-label={`Use template ${template.name}`} onClick={() => onUse(template)}>Use template</button>
       </article>)}
     </div>
     {editing !== undefined && <ResearchDialog title={editing ? 'Edit template' : 'Create template'} onClose={() => setEditing(undefined)}>
       <form className="research-case-form" onSubmit={save}>
-        <label>Template name<input name="name" required maxLength={limits.name} defaultValue={editing?.name}/></label>
-        <label>Default symptoms<textarea name="symptoms" rows={3} maxLength={limits.symptoms} defaultValue={editing?.symptoms}/></label>
-        <label>Board notes / diagnostic checklist<textarea name="boardNotes" rows={4} maxLength={limits.boardNotes} defaultValue={editing?.boardNotes}/></label>
+        <label className="field"><span>Template name</span><input name="name" required maxLength={limits.name} defaultValue={editing?.name}/></label>
+        <label className="field"><span>Default symptoms</span><textarea name="symptoms" rows={3} maxLength={limits.symptoms} defaultValue={editing?.symptoms}/></label>
+        <label className="field"><span>Board notes / diagnostic checklist</span><textarea name="boardNotes" rows={4} maxLength={limits.boardNotes} defaultValue={editing?.boardNotes}/></label>
         <p className="muted">Saved in this browser.</p>
         {error && <p className="research-alert" role="alert">{error}</p>}
-        <div className="button-row">
-          <button type="button" className="button" onClick={() => setEditing(undefined)}>Cancel</button>
-          <button type="submit" className="button primary">Save template</button>
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={() => setEditing(undefined)}>Cancel</button>
+          <button type="submit" className="btn primary">Save template</button>
         </div>
       </form>
     </ResearchDialog>}

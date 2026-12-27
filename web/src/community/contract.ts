@@ -72,6 +72,8 @@ export interface CommunityCase {
   boardNotes?: string;
   code?: string | null;
   sequence?: string | null;
+  codes?: string[];
+  sequences?: string[];
 }
 
 export interface ArchivedEvidenceLink {

@@ -6,6 +6,8 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Ported the original PS5 Research Studio layout across Overview, Cases, Compare, ErrorManager, Evidence, Components, and Templates. Component and template drafts are saved in the current browser.
+- The original ErrorManager collections and component registry use reviewed public descriptions, GitHub evidence, and links to matching console cases.
 - Research matches the prototype’s case filters, overview cards, template grid and dialogs. Custom templates are saved in the current browser.
 - The full 20-case archive is available as reviewed public cases with 73 GitHub-cited evidence records.
 - Research cases and repair reports can be submitted without an account and appear after review. Votes on published repairs are immediate.
