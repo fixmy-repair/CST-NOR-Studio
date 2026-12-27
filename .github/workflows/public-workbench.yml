@@ -1,0 +1,39 @@
+name: Public workbench verification
+
+on:
+  push:
+    paths:
+      - '.github/workflows/public-workbench.yml'
+      - 'web/**'
+  pull_request:
+    paths:
+      - '.github/workflows/public-workbench.yml'
+      - 'web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.16.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm run check --prefix web
+      - run: npm test --prefix web
+      - run: npm run build --prefix web
+      - name: Record the catalog and decoder from this commit
+        run: python3 -B web/scripts/catalog_provenance.py --commit "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: catalog-receipt
+          path: web/dist/catalog-release.json
+          if-no-files-found: error

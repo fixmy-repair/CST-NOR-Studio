@@ -8,6 +8,8 @@ NOR analysis runs on your device. The community database stores the text you sub
 
 The [evidence index](docs/evidence/README.md) contains the current published notes. Cite a specific Markdown file and use a commit permalink when the finding needs a stable reference. A community vote indicates that a report was useful to a reader. Verification depends on the underlying evidence.
 
+The [live catalog receipt](https://cst-nor-studio.newmecha.workers.dev/catalog-release.json) links to the revision used in the deployed workbench. The [provenance guide](docs/evidence/catalog-provenance.md) explains how to verify it.
+
 ## Run locally
 
 Use Node.js 22.22 or newer.
