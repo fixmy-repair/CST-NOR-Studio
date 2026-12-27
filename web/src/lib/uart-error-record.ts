@@ -179,7 +179,7 @@ export function parseErrlogPrint(input: string) {
   const emcContext = decodeErrorManagerContext(fields.raw);
   const {socTemperature, externalTemperature} = emcContext;
   const status = checked ? `All ${checked} line checksums match.` : 'No line checksums supplied.';
-  return {ok:true as const, code:fields.code, emcContext, printSource:output.source, message:
+  return {ok:true as const, code:fields.code, raw:fields.raw, emcContext, printSource:output.source, message:
     `UART print · ${fields.code} · Last Seq ${words[4].toUpperCase()} · SoC ${socTemperature} · Environment ${externalTemperature}. ` +
     `${status} The print path bypasses storage. No read index or slot is present.`};
 }
@@ -193,7 +193,7 @@ export function parseIndexedDiagnostic(line: string) {
   const {socTemperature, externalTemperature} = emcContext;
   const step = result.raw.PowerSequenceStepIdRaw.toString(16).toUpperCase().padStart(4,'0');
   const origin = result.index === null ? 'Compact reply' : `Read index ${result.index} · Physical slot unknown`;
-  return {ok:true as const, code:result.code, emcContext, message:
+  return {ok:true as const, code:result.code, raw:result.raw, emcContext, message:
     `${origin} · Recorded context · Last Seq ${step} · SoC ${socTemperature} · Environment ${externalTemperature}. ${result.checksum}`};
 }
 

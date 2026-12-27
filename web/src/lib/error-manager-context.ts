@@ -122,14 +122,19 @@ function describeFlags(value: number, width: number, labels: readonly (readonly 
   return active;
 }
 
-function temperature(raw: number): string {
-  if (raw === missingWord) return 'Unavailable';
+export function errlogTemperatureC(raw: number): number | null {
+  if (raw === missingWord) return null;
   // Sony's viewer uses unsigned 8.8 fixed point and Python round(..., 2), which ties to even.
   const scaled = raw * 100;
   const wholeCents = Math.floor(scaled / 256);
   const remainder = scaled % 256;
   const cents = wholeCents + (remainder > 128 || (remainder === 128 && (wholeCents & 1) !== 0) ? 1 : 0);
-  return `${(cents / 100).toFixed(2)} °C`;
+  return cents / 100;
+}
+
+function temperature(raw: number): string {
+  const value = errlogTemperatureC(raw);
+  return value === null ? 'Unavailable' : `${value.toFixed(2)} °C`;
 }
 
 type RecordContext = Omit<ErrorRecord, 'Index' | 'VirtualOffset' | 'ReservedRawHex' | 'ErrorEventCode'>

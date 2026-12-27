@@ -6,6 +6,7 @@ import { communityCaseLink, communityComparisonLink, communityCaseStatuses, comm
 import { fetchCommunity as request } from '../community/client';
 import { PrototypePageHeading, PrototypePanel } from './PrototypeResearchPanels';
 import ResearchDialog from './ResearchDialog';
+import UartLogCaptureFields from './UartLogCaptureFields';
 import { researchCollections } from '../research/prototype-public-catalog';
 import BenchComparison from './BenchComparison';
 import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
@@ -144,14 +145,18 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
 
   async function save(event: FormEvent<HTMLFormElement>, action: 'case' | 'record') {
     event.preventDefault();
-    const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const { socTemperatureC, ambientTemperatureC, ...values } = Object.fromEntries(new FormData(event.currentTarget).entries());
     if (!values.relatedId) values.relation = '';
     setWorking(true);
     setSaveError('');
     setReceipt('');
     try {
       const measurements = action === 'record' && draft === 'measurement' ? readings : undefined;
-      const result = await request<{ id: string; status: 'pending' }>('', { ...values, action, caseId: selected, kind: draft, measurements });
+      const temperatures = draft === 'log' ? {
+        socTemperatureC: socTemperatureC ? Number(socTemperatureC) : undefined,
+        ambientTemperatureC: ambientTemperatureC ? Number(ambientTemperatureC) : undefined,
+      } : undefined;
+      const result = await request<{ id: string; status: 'pending' }>('', { ...values, ...temperatures, action, caseId: selected, kind: draft, measurements });
       if (action === 'case') setCreating(false);
       else setDraft(null);
       setReceipt(result.id);
@@ -283,7 +288,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
             <input type="hidden" name="repairId" value={validationTarget.id}/>
           </p>}
           <label>Title <input name="title" required maxLength={160}/></label>
-          <label>Observations or results <textarea name="notes" rows={4} required={draft !== 'measurement' || !readings.length}
+          {draft === 'log' && <UartLogCaptureFields/>}
+          <label>Observations or results <textarea name="notes" rows={4} required={draft !== 'log' && (draft !== 'measurement' || !readings.length)}
             maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
           {draft === 'measurement' && <MeasurementFields readings={readings} onChange={setReadings}/>}
           {(draft === 'repair' || draft === 'validation') && <>
@@ -296,8 +302,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
               placeholder="Test performed, duration, or remaining uncertainty"/></label>
           </>}
           <div className="research-form-grid">
-            <label>Error code <input name="code" maxLength={10} placeholder="80810001"/></label>
-            <label>PSQ step <input name="sequence" maxLength={6} placeholder="2039"/></label>
+            {draft !== 'log' && <>
+              <label>Error code <input name="code" maxLength={10} placeholder="80810001"/></label>
+              <label>PSQ step <input name="sequence" maxLength={6} placeholder="2039"/></label>
+            </>}
             <label>GitHub Markdown evidence <input name="source" type="url" maxLength={640} placeholder="https://github.com/owner/repo/blob/main/docs/evidence.md"/></label>
             {!!current.records.length && <><label>Related record <select name="relatedId"><option value="">None</option>
               {current.records.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
@@ -319,6 +327,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           {!!item.superseded && <span className="research-kind repair-result-label">Superseded</span>}
           <h3>{item.title}</h3>
           <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
+          {(item.socTemperatureC != null || item.ambientTemperatureC != null) && <div className="line tags">
+            {item.socTemperatureC != null && <span className="tag">SoC {item.socTemperatureC} °C</span>}
+            {item.ambientTemperatureC != null && <span className="tag">Ambient {item.ambientTemperatureC} °C</span>}
+          </div>}
           <ReportedReadings readings={item.measurements ?? []}/>
           {item.notes && <p className="community-notes">{item.notes}</p>}
           {item.verification && <p className="community-notes"><strong>Test conditions</strong><br/>{item.verification}</p>}

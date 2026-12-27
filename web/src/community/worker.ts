@@ -101,6 +101,15 @@ function measurementReadings(data: Record<string, unknown>, kind: string): Measu
   }
 }
 
+function uartTemperature(data: Record<string, unknown>, kind: string, key: string, label: string) {
+  const value = data[key];
+  if (value === undefined || value === null) return undefined;
+  if (kind !== 'log' || typeof value !== 'number' || !Number.isFinite(value) || value < -273.15 || value > 255.99) {
+    throw new CommunityError(`Check the ${label} temperature in °C.`);
+  }
+  return value;
+}
+
 function diagnosticFilter(params: URLSearchParams) {
   const rawCode = params.get('code');
   const rawSequence = params.get('sequence');
@@ -396,6 +405,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         const { results } = await db.prepare(`
           SELECT r.id, CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind,
             r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
+            r.soc_temperature_c AS socTemperatureC, r.ambient_temperature_c AS ambientTemperatureC,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt, ${superseded} AS superseded,
             r.repair_result AS result, r.verification, r.measurements, validated.id AS validatesRepair, validated.title AS validatesTitle,
             (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'result', item.repair_result))
@@ -507,9 +517,13 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         throw new CommunityError('Check the evidence relationship.');
       }
       const measurements = measurementReadings(data, kind);
-      const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length),
+      const socTemperatureC = uartTemperature(data, kind, 'socTemperatureC', 'SoC');
+      const ambientTemperatureC = uartTemperature(data, kind, 'ambientTemperatureC', 'ambient');
+      const hasUartDetails = kind === 'log' && (recordedCode(code) || (sequence && sequence !== 'FFFF')
+        || socTemperatureC !== undefined || ambientTemperatureC !== undefined);
+      const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length && !hasUartDetails),
         code, sequence, source: markdownSource(field(data, 'source', 640)), relatedId: relatedId || null, relation,
-        result: outcome, verification, repairId: repair || null, measurements };
+        result: outcome, verification, repairId: repair || null, measurements, socTemperatureC, ambientTemperatureC };
       const result = await db.prepare(`
         INSERT INTO community_submissions(id,action,case_id,payload,created_at)
         SELECT ?,'record',c.id,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0

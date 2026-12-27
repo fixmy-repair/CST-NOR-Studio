@@ -114,6 +114,30 @@ it('combines case filters with diagnostics from the same record and returns over
   });
 });
 
+it('queues and publishes optional UART temperatures without storing the pasted log', async () => {
+  const { id: caseId } = await (await post({ action: 'case', title: 'UART fixture', symptoms: 'One beep' })).json();
+  const input = { action: 'record', caseId, kind: 'log', title: 'Recorded UART event', code: '80801F12', sequence: '2013',
+    socTemperatureC: 31.28, ambientTemperatureC: 0, raw: 'Discard this raw transcript' };
+  const pending = await submit(input);
+  expect(pending.status).toBe(202);
+  const { id } = await pending.json();
+  expect((await get(`?case=${caseId}&record=${id}`)).status).toBe(404);
+  const row = sqlite.prepare('SELECT payload,created_at FROM community_submissions WHERE id=?').get(id)!;
+  expect(row.payload).not.toContain(input.raw);
+  const { code, sequence, socTemperatureC, ambientTemperatureC } = JSON.parse(String(row.payload));
+  expect({ code, sequence, socTemperatureC, ambientTemperatureC }).toEqual({ code: '80801F12', sequence: '2013', socTemperatureC: 31.28, ambientTemperatureC: 0 });
+  sqlite.prepare('INSERT INTO community_submission_decisions(submission_id,decision,publication,payload) VALUES (?,?,?,?)')
+    .run(id, 'approve', 'e'.repeat(64), JSON.stringify({ cases: [], links: [], records: [{
+      id, caseId, kind: 'log', title: input.title, notes: '', code, sequence, socTemperatureC, ambientTemperatureC,
+      source: 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/uart.md',
+      classification: 'Community reported', createdAt: row.created_at,
+    }] }));
+  expect(await (await get(`?case=${caseId}`)).json()).toMatchObject({ records: [{ id, code, sequence, socTemperatureC, ambientTemperatureC }] });
+  expect((await submit({ ...input, ambientTemperatureC: 900 })).status).toBe(400);
+  expect((await submit({ ...input, kind: 'evidence' })).status).toBe(400);
+  expect((await submit({ action: 'record', caseId, kind: 'log', title: 'No diagnostic context' })).status).toBe(400);
+});
+
 it('accepts account-free public cases, links Markdown evidence, and counts a repair vote once per browser', async () => {
   const submission = await post({ action: 'case', title: 'Shutdown', board: 'EDM-044', symptoms: 'Powers off after two seconds.' });
   expect(submission.status).toBe(202);

@@ -90,6 +90,8 @@ export interface CommunityRecord {
   notes: string;
   code: string;
   sequence: string;
+  socTemperatureC?: number | null;
+  ambientTemperatureC?: number | null;
   classification: string;
   source: string;
   relatedId: string | null;

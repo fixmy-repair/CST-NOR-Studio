@@ -47,6 +47,8 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Added
 
+- Add UART / EMC extracts an error code, PSQ step, and available temperatures from pasted logs. The pasted text stays in the browser, while optional SoC and ambient readings can be reviewed and published with the record.
+
 - Research links reviewed thermal, fan, USB power, and power-sequence replay findings to their exact diagnostic codes. Public code lookups can open the corresponding signed-in case evidence.
 
 - Research editors can preview and restore JSON backups from the prototype or another case workspace. The import preserves the original bytes and checks for changes to the file or active snapshot.
