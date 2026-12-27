@@ -6,6 +6,7 @@ All notable changes to the C.S.T. NOR Studio web app are recorded here. This fol
 
 ### Changed
 
+- Public Research now shows firmware-scoped PSQ callbacks and reviewed offline replay findings, with firmware and source fingerprints.
 - Research can find public case records by exact code, registry family, PSQ step, or code and step on the same record. In case comparison, shared observations link to their source timeline records.
 - Reviewed archive cases can retain their PSQ steps, linked observations, and commit-pinned evidence notes in the community workspace.
 - Research uses a dedicated dashboard with an icon sidebar, case details, and a research timeline. The public workspace accepts console cases, evidence, and repair votes without accounts. Records can link to GitHub Markdown evidence.

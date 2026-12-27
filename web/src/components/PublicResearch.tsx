@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal } from 'lucide-react';
+import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal } from 'lucide-react';
 import { findPublicResearch, publicResearchLabels, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
@@ -22,6 +22,8 @@ const sections = [
   { id: 'templates', label: 'Templates', icon: Layers },
   { id: 'field', label: 'NOR and NVS', icon: Cpu },
   { id: 'sequence', label: 'Power sequences', icon: Activity },
+  { id: 'firmware', label: 'EMC firmware', icon: Cpu },
+  { id: 'replay', label: 'Replay evidence', icon: FlaskConical },
   { id: 'all', label: 'Search all research', icon: Search },
 ] as const;
 type Section = (typeof sections)[number]['id'];
@@ -32,6 +34,7 @@ const toolkitItems = [
   { id: 'field', label: 'NOR and NVS findings', icon: Cpu, description: 'Find offsets and decoded fields.' },
   { id: 'board', label: 'Component registry', icon: CircuitBoard, description: 'Find board mappings and component locations.' },
   { id: 'sequence', label: 'Power sequences', icon: Activity, description: 'Find PSQ steps and firmware context.' },
+  { id: 'replay', label: 'Replay evidence', icon: FlaskConical, description: 'Find observations by EMC build, diagnostic code, or PSQ step.' },
 ] as const;
 
 export default function PublicResearch({ initialCode, initialSequence, onDiagnostic, tools, back }: ResearchShellActions & {
@@ -39,19 +42,25 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
   initialSequence?: string;
   onDiagnostic: (code: string) => void;
 }) {
-  const [initialCase, initialRecord] = useMemo(() => {
+  const landing = useMemo(() => {
     const requested = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
-    return ['case', 'record'].map(key => {
+    const id = (key: string) => {
       const value = requested.get(key) ?? '';
       return communityId.test(value) ? value : '';
-    });
+    };
+    const category = requested.get('scope');
+    const scope = category && (category === 'all' || Object.hasOwn(publicResearchLabels, category))
+      ? category as PublicResearchScope : null;
+    const query = (requested.get('q') ?? '').trim();
+    return { caseId: id('case'), recordId: id('record'), scope,
+      query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
-  const [query, setQuery] = useState(initialCode);
-  const [section, setSection] = useState<Section>(initialCode ? 'all' : initialCase ? 'cases' : 'overview');
+  const [query, setQuery] = useState(initialCode || (landing.caseId ? '' : landing.query));
+  const [section, setSection] = useState<Section>(initialCode ? 'all' : landing.caseId ? 'cases' : landing.scope ?? 'overview');
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<CaseTemplate | null>(null);
-  const [caseId, setCaseId] = useState(initialCase);
-  const [recordId, setRecordId] = useState(initialRecord);
+  const [caseId, setCaseId] = useState(landing.caseId);
+  const [recordId, setRecordId] = useState(landing.recordId);
   const [communityQuery, setCommunityQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
@@ -73,8 +82,12 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
     setSection('cases');
   }
   function openSequence(sequence: string) {
-    navigate('sequence');
-    setQuery(`PSQ ${sequence}`);
+    openFinding('sequence', `PSQ ${sequence}`);
+  }
+  function openFinding(target: PublicResearchScope, text: string) {
+    navigate(target);
+    setQuery(text);
+    setLimit(pageSize);
   }
   const caseCode = researchErrorCode(query);
   const caseStep = caseCode && caseCode === initialCode ? initialSequence
@@ -142,11 +155,31 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
           <details>
             <summary><strong>{row.title}</strong><small>{row.context}</small></summary>
             {!!row.facts.length && <ul className="public-research-facts">{row.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
+            {row.fingerprint && <p>EMC body SHA-256 <code className="emc-fingerprint">{row.fingerprint}</code></p>}
+            {!!row.callbacks?.length && <div className="table-wrap public-emc-callbacks">
+              <table>
+                <caption>Firmware-scoped PSQ callbacks</caption>
+                <thead><tr><th scope="col">EMC image</th><th scope="col">PSQ step</th><th scope="col">Runtime address</th></tr></thead>
+                <tbody>{row.callbacks.map(callback => <tr key={`${callback.firmware}:${callback.step}`}>
+                  <td><button type="button" className="text-button" onClick={() => openFinding('firmware', callback.firmware)}>{callback.build}</button></td>
+                  <td>{kind === 'sequence' ? <code>{callback.step}</code> : <button type="button" className="text-button"
+                    onClick={() => openSequence(callback.step)}><code>{callback.step}</code></button>}</td>
+                  <td><code>0x{callback.address}</code></td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
             {row.source && <p className="muted">{row.source}</p>}
-            {!!row.diagnostics?.length && <div className="button-row">
-              {row.diagnostics.map(code => <button key={code} className="button" type="button" onClick={() => onDiagnostic(code)}>
+            {row.evidence && <details className="public-evidence-source">
+              <summary>Source fingerprints</summary>
+              <p>{row.evidence.file} <code className="emc-fingerprint">{row.evidence.sha256}</code></p>
+              {row.test && <p>{row.test.file} <code className="emc-fingerprint">{row.test.sha256}</code></p>}
+            </details>}
+            {(!!row.diagnostics?.length || !!row.links?.length) && <div className="button-row">
+              {row.diagnostics?.map(code => <button key={code} className="button" type="button" onClick={() => onDiagnostic(code)}>
                 Open <code>{code}</code> in Error Codes
               </button>)}
+              {row.links?.map(link => <button key={`${link.scope}:${link.query}`} type="button" className="button"
+                onClick={() => openFinding(link.scope, link.query)}>{link.label}</button>)}
             </div>}
           </details>
         </li>)}</ul>

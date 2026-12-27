@@ -5,6 +5,7 @@ These notes document the observations behind selected entries in [C.S.T. NOR Stu
 - [EDM-010 single beep and no LED](80810001-edm010.md)
 - [EDM-033 intermittent two-second blue light](80810001-edm033.md)
 - [808710xx flash controller diagnostic family](808710xx.md)
+- [EMC firmware, power sequencing, and replay evidence](emc-psq.md)
 - [HDMI configuration and EMCAREA checksums](hdmi-profile.md)
 
 A public case can reference a GitHub Markdown file. Link to the file at a specific commit when citing evidence that needs to stay reproducible. Include the board revision, firmware build, observed behavior, and what was verified. Remove console identifiers and customer information before posting.

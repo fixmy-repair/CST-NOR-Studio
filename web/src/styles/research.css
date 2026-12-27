@@ -119,6 +119,11 @@
 .evidence-match-list li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; padding-block: 3px; }
 .evidence-match-list .research-dashboard-link { flex: 1 1 14rem; min-width: 0; }
 .evidence-match-list .evidence-citation { flex: none; margin-block: 3px; }
+.public-emc-callbacks { margin-block: 12px; }
+.public-emc-callbacks caption { padding: 9px 12px; text-align: left; font-weight: 650; }
+.public-emc-callbacks .text-button { white-space: normal; text-align: left; }
+.emc-fingerprint { overflow-wrap: anywhere; }
+.public-evidence-source p { margin-block: 6px; }
 .research-layout code { color: var(--purple); }
 .research-layout :is(.card small,.detail-grid dt,.detail-grid dd,.public-research-results summary small) { color: var(--muted); }
 .research-layout :is(.typed-editor,.research-case-form) {

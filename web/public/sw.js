@@ -16,10 +16,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(request).then(response => {
       if (response.ok) {
         const copy = response.clone();
-        caches.open(CACHE).then(cache => cache.put(request, copy));
+        event.waitUntil(caches.open(CACHE).then(cache => cache.put(url.pathname, copy)));
       }
       return response;
-    }).catch(() => caches.match(request)));
+    }).catch(() => caches.match(url.pathname)));
     return;
   }
   event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
