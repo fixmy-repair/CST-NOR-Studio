@@ -3,9 +3,17 @@ export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-
 export const communityPageSize = 30;
 export const recordKinds = {
   log: 'UART / EMC', measurement: 'Measurement', evidence: 'Evidence',
-  hypothesis: 'Hypothesis', repair: 'Repair', diagnosis: 'Diagnosis',
+  hypothesis: 'Hypothesis', repair: 'Repair', validation: 'Validation', diagnosis: 'Diagnosis',
 } as const;
 export type RecordKind = keyof typeof recordKinds;
+export const repairResults = {
+  pending: 'Pending validation',
+  restored: 'Function restored',
+  persisted: 'Fault persisted',
+  partial: 'Partial or intermittent recovery',
+  inconclusive: 'Inconclusive',
+} as const;
+export type RepairResult = keyof typeof repairResults;
 
 export function communityCaseLink(caseId: string, recordId?: string) {
   const query = new URLSearchParams({ case: caseId });
@@ -59,6 +67,11 @@ export interface CommunityRecord {
   createdAt: string;
   votes: number;
   voted: number;
+  result: RepairResult | '';
+  verification: string;
+  validatesRepair: string | null;
+  validatesTitle: string | null;
+  validations: { id: string; title: string; result: RepairResult }[];
 }
 
 export interface CommunityOverview {
@@ -84,6 +97,24 @@ export type CommunityEvidenceHit = Pick<CommunityRecord, 'id' | 'kind' | 'title'
 
 export interface CommunityEvidencePage {
   records: CommunityEvidenceHit[];
+  more: boolean;
+}
+
+export interface CommunityRepairHit extends CommunityEvidenceHit {
+  result: RepairResult | '';
+  verification: string;
+  notes: string;
+  diagnostic: {
+    id: string;
+    title: string;
+    code: string;
+    sequence: string;
+    relation: 'direct' | 'related' | 'supports' | 'contradicts';
+  } | null;
+}
+
+export interface CommunityRepairPage {
+  records: CommunityRepairHit[];
   more: boolean;
 }
 

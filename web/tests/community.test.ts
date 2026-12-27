@@ -10,7 +10,7 @@ let allowed: boolean;
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql']) {
+  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
   }
   allowed = true;
@@ -170,4 +170,39 @@ it('opens the actual timeline page for an evidence permalink and checks case mem
   expect((await get(`?case=${other}&record=${target}`)).status).toBe(404);
   sqlite.prepare('UPDATE community_records SET hidden = 1 WHERE id = ?').run(target);
   expect((await get(`?case=${caseId}&record=${target}`)).status).toBe(404);
+});
+
+it('discovers repair outcomes through same-case evidence and preserves later validation separately', async () => {
+  const { id: left } = await (await post({ action: 'case', title: 'Repair investigation', board: 'EDM-010', symptoms: 'Fixture' })).json();
+  const { id: right } = await (await post({ action: 'case', title: 'Unrelated case', symptoms: 'Fixture' })).json();
+  const base = { action: 'record', caseId: left, title: 'Test report', notes: 'Fixture observation' };
+  const { id: diagnostic } = await (await post({ ...base, kind: 'log', code: '80871055', sequence: '204A' })).json();
+  const repairResponse = await post({ ...base, kind: 'repair', result: 'restored', verification: 'Three cold starts',
+    relatedId: diagnostic, relation: 'supports' });
+  expect(repairResponse.status).toBe(201);
+  const { id: repair } = await repairResponse.json();
+
+  const matches = (await (await get('?view=repairs&code=80871055&sequence=204A')).json()).records;
+  expect(matches).toEqual([expect.objectContaining({
+    id: repair, result: 'restored', verification: 'Three cold starts',
+    diagnostic: { id: diagnostic, title: 'Test report', code: '80871055', sequence: '204A', relation: 'supports' },
+  })]);
+  expect((await (await get('?view=repairs&code=80871055&sequence=204B')).json()).records).toHaveLength(0);
+  expect((await (await get('?view=repairs&result=persisted')).json()).records).toHaveLength(0);
+  expect((await get('?view=repairs&result=verified-by-vote')).status).toBe(400);
+  expect((await post({ ...base, kind: 'validation', repairId: repair, result: 'persisted' })).status).toBe(400);
+
+  const validation = { ...base, kind: 'validation', repairId: repair, result: 'persisted', verification: 'Repeated cold-start trial' };
+  expect((await post({ ...validation, caseId: right })).status).toBe(404);
+  const submitted = await post({ ...validation, classification: 'Bench verified' });
+  expect(submitted.status).toBe(201);
+  const { id: validationId } = await submitted.json();
+  const records = (await (await get('?case=' + left)).json()).records;
+  expect(records).toContainEqual(expect.objectContaining({
+    id: repair, result: 'restored', validations: [{ id: validationId, title: 'Test report', result: 'persisted' }],
+  }));
+  expect(records).toContainEqual(expect.objectContaining({
+    id: validationId, kind: 'validation', result: 'persisted', validatesRepair: repair, classification: '',
+  }));
+  expect((await (await get('?view=repairs&result=restored')).json()).records).toHaveLength(1);
 });

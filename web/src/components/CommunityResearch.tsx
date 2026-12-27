@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowUpRight, Check, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, Terminal, ThumbsUp } from 'lucide-react';
-import { communityCaseLink, communityPageSize, recordKinds, type CommunityCase, type CommunityCaseDetail,
+import { communityCaseLink, communityPageSize, recordKinds, repairResults, type CommunityCase, type CommunityCaseDetail,
   type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
@@ -8,6 +8,7 @@ import type { CaseTemplate } from '../research/case-templates';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
 const kinds = Object.keys(recordKinds) as RecordKind[];
+const addKinds = kinds.filter(kind => kind !== 'validation');
 const pageSize = communityPageSize;
 
 function message(error: unknown) {
@@ -42,6 +43,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const [detail, setDetail] = useState<CommunityCaseDetail | null>(null);
   const [filter, setFilter] = useState<RecordKind | 'all'>('all');
   const [draft, setDraft] = useState<RecordKind | null>(null);
+  const [validationTarget, setValidationTarget] = useState<CommunityRecord | null>(null);
+  const recordForm = useRef<HTMLFormElement>(null);
   const [query, setQuery] = useState(seedQuery);
   const [submittedQuery, setSubmittedQuery] = useState(seedQuery);
   const [page, setPage] = useState<number | null>(null);
@@ -73,6 +76,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
 
   function select(id: string, record?: string) {
     setDraft(null);
+    setValidationTarget(null);
     setFilter('all');
     setPage(null);
     setSaveError('');
@@ -90,6 +94,9 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
       if (action === 'case') {
         setCreating(false);
         select(result.id);
+      } else if (draft === 'validation') {
+        select(selected, result.id);
+        setRefresh(value => value + 1);
       } else {
         setDraft(null);
         setFilter('all');
@@ -113,6 +120,12 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
 
   const current = detail?.case.id === selected ? detail : null;
   const focusRecord = current?.focusRecord;
+  useEffect(() => {
+    if (draft === 'validation') {
+      recordForm.current?.scrollIntoView({ block: 'center' });
+      recordForm.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus({ preventScroll: true });
+    }
+  }, [draft, validationTarget]);
   useEffect(() => {
     if (focusRecord) {
       const element = document.getElementById(`record-${focusRecord}`);
@@ -180,15 +193,27 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         </section>
       </div>
       <section className="card"><h2>Add research record</h2>
-        <div className="research-record-actions">{kinds.map(kind => {
+        <div className="research-record-actions">{addKinds.map(kind => {
           const Icon = icons[kind];
           return <button key={kind} type="button" className="button" aria-pressed={draft === kind}
-            onClick={() => { setSaveError(''); setDraft(kind); }}><Icon size={19}/>{recordKinds[kind]}<Plus size={16}/></button>;
+            onClick={() => { setSaveError(''); setValidationTarget(null); setDraft(kind); }}><Icon size={19}/>{recordKinds[kind]}<Plus size={16}/></button>;
         })}</div>
-        {draft && <form key={draft} className="research-case-form" onSubmit={event => void save(event, 'record')}>
+        {draft && <form key={validationTarget?.id ?? draft} ref={recordForm} className="research-case-form" onSubmit={event => void save(event, 'record')}>
           <h3>Add {recordKinds[draft]}</h3>
+          {draft === 'validation' && validationTarget && <p>Testing {validationTarget.title}
+            <input type="hidden" name="repairId" value={validationTarget.id}/>
+          </p>}
           <label>Title <input name="title" required maxLength={160}/></label>
           <label>Observations or results <textarea name="notes" rows={4} required maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
+          {(draft === 'repair' || draft === 'validation') && <>
+            <label>Result <select name="result" required defaultValue={draft === 'repair' ? 'pending' : ''}>
+              <option value="" disabled>Choose a result</option>
+              {Object.entries(repairResults).filter(([key]) => draft !== 'validation' || key !== 'pending')
+                .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <label>Test conditions <textarea name="verification" rows={2} maxLength={1500} required={draft === 'validation'}
+              placeholder="Test performed, duration, or remaining uncertainty"/></label>
+          </>}
           <div className="research-form-grid">
             <label>Error code <input name="code" maxLength={10} placeholder="80810001"/></label>
             <label>PSQ step <input name="sequence" maxLength={6} placeholder="2039"/></label>
@@ -209,16 +234,30 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         {current.records.filter(item => filter === 'all' || item.kind === filter).map(item => <article className="research-timeline-entry"
           tabIndex={-1} key={item.id} id={`record-${item.id}`}>
           <span className="research-kind">{recordKinds[item.kind]}</span>
+          {item.result && <span className="research-kind repair-result-label">{repairResults[item.result]}</span>}
           <h3>{item.title}</h3>
           <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
           <p className="community-notes">{item.notes}</p>
+          {item.verification && <p className="community-notes"><strong>Test conditions</strong><br/>{item.verification}</p>}
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}
             {item.sequence && <button className="button" type="button" onClick={() => onSequence(item.sequence)}>PSQ <code>{item.sequence}</code></button>}
             {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
+            {item.kind === 'repair' && <button className="button" type="button" disabled={working}
+              onClick={() => { setSaveError(''); setValidationTarget(item); setDraft('validation'); }}>Add validation</button>}
           </div>
+          {item.validatesRepair && <p>Tests repair{' '}
+            <button className="text-button" type="button" onClick={() => select(current.case.id, item.validatesRepair!)}>{item.validatesTitle}</button>
+          </p>}
+          {!!item.validations?.length && <ul className="research-evidence-links-list" aria-label="Linked validation results">
+            {item.validations.map(validation => <li key={validation.id}>
+              <button className="text-button" type="button" onClick={() => select(current.case.id, validation.id)}>
+                {validation.title} · {repairResults[validation.result]}
+              </button>
+            </li>)}
+          </ul>}
           {item.relatedId && <p>{item.relation === 'supports' ? 'Supports' : 'Contradicts'} {item.relatedTitle}</p>}
           {!!item.archiveLinks?.length && <ul className="research-evidence-links-list">
             {item.archiveLinks.map(link => <li key={`${link.relation}:${link.id}`}>

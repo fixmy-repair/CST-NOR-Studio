@@ -1,6 +1,6 @@
 import {
-  codeRange, communityId, communityPageSize, recordedCode, recordedSequence, recordKinds,
-  type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type CommunityRecord,
+  codeRange, communityId, communityPageSize, recordedCode, recordedSequence, recordKinds, repairResults,
+  type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type CommunityRecord, type CommunityRepairHit,
 } from './contract';
 
 interface Statement {
@@ -87,17 +87,18 @@ function markdownSource(value: string) {
   throw new CommunityError('Use a GitHub link to a Markdown file.');
 }
 
-async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
+function diagnosticFilter(params: URLSearchParams) {
   const rawCode = params.get('code');
   const rawSequence = params.get('sequence');
   const mask = params.get('mask');
   const code = recordedCode(rawCode);
   const sequence = recordedSequence(rawSequence);
   const range = code && codeRange(code, mask ?? 'FFFFFFFF');
-  if ((rawCode !== null && !range) || (rawSequence !== null && !sequence) || (mask !== null && !range)
-    || (!range && !sequence)) throw new CommunityError('Enter an error code or PSQ step to search evidence.');
+  if (((rawCode !== null || mask !== null) && !range) || (rawSequence !== null && !sequence)) {
+    throw new CommunityError('Enter a valid error code, mask, or PSQ step.');
+  }
 
-  const conditions = ['r.hidden = 0', 'c.hidden = 0'];
+  const conditions: string[] = [];
   const values: string[] = [];
   if (range) {
     conditions.push('r.code BETWEEN ? AND ?');
@@ -107,14 +108,65 @@ async function evidenceSearch(db: CommunitySession, params: URLSearchParams, off
     conditions.push("r.sequence <> '' AND r.sequence = ?");
     values.push(sequence);
   }
+  return { conditions, values };
+}
+
+const evidenceColumns = `r.id, r.case_id AS caseId, c.title AS caseTitle, c.board,
+      CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind, r.title,
+      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt`;
+
+async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
+  const { conditions, values } = diagnosticFilter(params);
+  if (!conditions.length) throw new CommunityError('Enter an error code or PSQ step to search evidence.');
   const { results } = await db.prepare(`
-    SELECT r.id, r.case_id AS caseId, c.title AS caseTitle, c.board, r.kind, r.title,
-      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt
+    SELECT ${evidenceColumns}
     FROM community_records r JOIN community_cases c ON c.id = r.case_id
-    WHERE ${conditions.join(' AND ')}
+    WHERE r.hidden = 0 AND c.hidden = 0 AND ${conditions.join(' AND ')}
     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
   `).bind(...values, pageSize + 1, offset).all<CommunityEvidenceHit>();
   return { records: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
+async function repairSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
+  const { conditions, values } = diagnosticFilter(params);
+  const result = params.get('result');
+  if (result !== null && !Object.hasOwn(repairResults, result)) throw new CommunityError('Choose a valid repair result.');
+  const context = conditions.length ? `
+    WITH diagnostics AS (
+      SELECT r.id, r.case_id, r.kind, r.title, r.code, r.sequence, r.related_id, r.relation, r.validates_repair, r.created_at
+      FROM community_records r JOIN community_cases c ON c.id = r.case_id
+      WHERE r.hidden = 0 AND c.hidden = 0 AND ${conditions.join(' AND ')}
+    ), ties AS (
+      SELECT id AS repair, id AS trace, 'direct' AS relation, 0 AS priority FROM diagnostics WHERE kind = 'repair'
+      UNION ALL SELECT l.record_id, l.target_id, l.relation, 1 FROM community_archived_links l JOIN diagnostics d ON d.id=l.target_id
+        WHERE l.relation='related'
+      UNION ALL SELECT l.target_id, l.record_id, l.relation, 1 FROM community_archived_links l JOIN diagnostics d ON d.id=l.record_id
+        WHERE l.relation='related'
+      UNION ALL SELECT r.id, d.id, r.relation, 1 FROM community_records r JOIN diagnostics d ON d.id=r.related_id
+      UNION ALL SELECT related_id, id, relation, 1 FROM diagnostics WHERE related_id IS NOT NULL
+      UNION ALL SELECT validates_repair, id, 'related', 1 FROM diagnostics WHERE validates_repair IS NOT NULL
+    ), matches AS (
+      SELECT ties.repair, ties.relation, d.id, d.title, d.code, d.sequence,
+        ROW_NUMBER() OVER(PARTITION BY ties.repair ORDER BY ties.priority, d.created_at DESC, d.id DESC) AS rank
+      FROM ties JOIN diagnostics d ON d.id = ties.trace
+      JOIN community_records r ON r.id = ties.repair AND r.case_id = d.case_id
+      WHERE r.kind='repair' AND r.hidden=0
+    )
+  ` : '';
+  const diagnostic = conditions.length
+    ? "json_object('id', m.id, 'title', m.title, 'code', m.code, 'sequence', m.sequence, 'relation', m.relation)"
+    : 'NULL';
+  const join = conditions.length ? 'JOIN matches m ON m.repair = r.id AND m.rank = 1' : '';
+  const { results } = await db.prepare(`
+    ${context}
+    SELECT ${evidenceColumns}, r.repair_result AS result, r.verification, r.notes, ${diagnostic} AS linked
+    FROM community_records r JOIN community_cases c ON c.id = r.case_id ${join}
+    WHERE r.kind = 'repair' AND r.hidden = 0 AND c.hidden = 0 AND (? IS NULL OR r.repair_result = ?)
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
+  `).bind(...values, result, result, pageSize + 1, offset).all<Omit<CommunityRepairHit, 'diagnostic'> & { linked: string | null }>();
+  return { records: results.slice(0, pageSize).map(({ linked, ...record }) => ({
+    ...record, diagnostic: linked ? JSON.parse(linked) : null,
+  })), more: results.length > pageSize };
 }
 
 async function compareEvidence(db: CommunitySession, left: string, right: string | null): Promise<CommunityComparison> {
@@ -168,6 +220,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
       const left = searchParams.get('compare');
       if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with')));
       const id = searchParams.get('case');
@@ -188,21 +241,30 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
           offset = Math.floor(position.position / pageSize) * pageSize;
         }
         const { results } = await db.prepare(`
-          SELECT r.id, r.kind, r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
+          SELECT r.id, CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind,
+            r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
+            r.repair_result AS result, r.verification, validated.id AS validatesRepair, validated.title AS validatesTitle,
+            (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'result', item.repair_result))
+              FROM (SELECT v.id, v.title, v.repair_result FROM community_records v
+                WHERE v.validates_repair = r.id AND v.hidden = 0
+                ORDER BY v.created_at DESC, v.id DESC LIMIT 5) item) AS tests,
             (SELECT json_group_array(json_object('id', target.id, 'title', target.title, 'relation', l.relation))
               FROM community_archived_links l JOIN community_records target ON target.id = l.target_id
               WHERE l.record_id = r.id AND target.hidden = 0) AS linked,
             (SELECT COUNT(*) FROM community_repair_votes WHERE record_id = r.id) AS votes,
             EXISTS(SELECT 1 FROM community_repair_votes WHERE record_id = r.id AND voter = ?) AS voted
           FROM community_records r LEFT JOIN community_records related ON related.id = r.related_id AND related.hidden = 0
+          LEFT JOIN community_records validated ON validated.id = r.validates_repair AND validated.hidden = 0
           WHERE r.case_id = ? AND r.hidden = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
-        `).bind(voter, id, pageSize + 1, offset).all<Omit<CommunityRecord, 'archiveLinks'> & { linked: string }>();
+        `).bind(voter, id, pageSize + 1, offset).all<Omit<CommunityRecord, 'archiveLinks' | 'validations'> & { linked: string; tests: string }>();
         const diagnosis = await db.prepare(`
           SELECT title, notes FROM community_records WHERE case_id = ? AND kind = 'diagnosis' AND hidden = 0
           ORDER BY created_at DESC, id DESC LIMIT 1
         `).bind(id).first();
-        const records = results.slice(0, pageSize).map(({ linked, ...record }) => ({ ...record, archiveLinks: JSON.parse(linked) }));
+        const records = results.slice(0, pageSize).map(({ linked, tests, ...record }) => ({
+          ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests),
+        }));
         return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120);
@@ -244,6 +306,15 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       const caseId = field(data, 'caseId', 36, true);
       const kind = field(data, 'kind', 16, true);
       if (!communityId.test(caseId) || !Object.hasOwn(recordKinds, kind)) throw new CommunityError('Check the case and record type.');
+      const isValidation = kind === 'validation';
+      const repair = field(data, 'repairId', 36);
+      const outcome = field(data, 'result', 16);
+      const verification = field(data, 'verification', 1500);
+      if ((outcome && (!Object.hasOwn(repairResults, outcome) || !['repair', 'validation'].includes(kind)))
+        || (isValidation && (!communityId.test(repair) || !outcome || outcome === 'pending' || !verification))
+        || (!isValidation && repair) || (verification && !['repair', 'validation'].includes(kind))) {
+        throw new CommunityError('Check the repair result and validation details.');
+      }
       const code = field(data, 'code', 10).replace(/^0x/i, '').toUpperCase();
       if (code && !/^[\dA-F]{8}$/.test(code)) throw new CommunityError('Enter an eight-digit error code.');
       const sequence = field(data, 'sequence', 6).replace(/^0x/i, '').toUpperCase();
@@ -254,12 +325,14 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
         throw new CommunityError('Check the evidence relationship.');
       }
       const result = await db.prepare(`
-        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,sequence)
-        SELECT ?,c.id,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,sequence,
+          repair_result,verification,validates_repair)
+        SELECT ?,c.id,?,?,?,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
-      `).bind(id, kind, field(data, 'title', 160, true), field(data, 'notes', 3500, true), code,
-        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, sequence, caseId,
-        relatedId || null, relatedId || null).run();
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0 AND r.kind='repair'))
+      `).bind(id, isValidation ? 'evidence' : kind, field(data, 'title', 160, true), field(data, 'notes', 3500, true), code,
+        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, sequence, outcome, verification, repair || null,
+        caseId, relatedId || null, relatedId || null, repair || null, repair || null).run();
       if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
       return response({ id }, 201);
     }

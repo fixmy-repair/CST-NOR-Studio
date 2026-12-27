@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal } from 'lucide-react';
+import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, FlaskConical, GitCompare, Layers, LayoutDashboard, Plus, Search, Terminal, Wrench } from 'lucide-react';
 import { findPublicResearch, publicResearchLabels, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
 import PublicCaseEvidence from './PublicCaseEvidence';
+import PublicRepairOutcomes from './PublicRepairOutcomes';
 import { communityId, recordedSequence } from '../community/contract';
 import { lookupCode } from '../lib/code-search';
 import { researchErrorCode } from './ResearchCodeButton';
@@ -18,6 +19,7 @@ const sections = [
   { id: 'compare', label: 'Compare', icon: GitCompare },
   { id: 'diagnostic', label: 'ErrorManager', icon: Terminal },
   { id: 'evidence', label: 'Evidence', icon: Database },
+  { id: 'repairs', label: 'Repairs', icon: Wrench },
   { id: 'board', label: 'Components', icon: CircuitBoard },
   { id: 'templates', label: 'Templates', icon: Layers },
   { id: 'field', label: 'NOR and NVS', icon: Cpu },
@@ -31,6 +33,7 @@ type Section = (typeof sections)[number]['id'];
 const toolkitItems = [
   { id: 'diagnostic', label: 'ErrorManager and UART / EMC', icon: Terminal, description: 'Search error codes and diagnostic context.' },
   { id: 'compare', label: 'Case comparison', icon: GitCompare, description: 'Compare symptoms and board revisions.' },
+  { id: 'repairs', label: 'Repair outcomes', icon: Wrench, description: 'Find reported results, validation records, and confirmed reference repairs.' },
   { id: 'field', label: 'NOR and NVS findings', icon: Cpu, description: 'Find offsets and decoded fields.' },
   { id: 'board', label: 'Component registry', icon: CircuitBoard, description: 'Find board mappings and component locations.' },
   { id: 'sequence', label: 'Power sequences', icon: Activity, description: 'Find PSQ steps and firmware context.' },
@@ -49,8 +52,8 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
       return communityId.test(value) ? value : '';
     };
     const category = requested.get('scope');
-    const scope = category && (category === 'all' || Object.hasOwn(publicResearchLabels, category))
-      ? category as PublicResearchScope : null;
+    const scope = category && (category === 'all' || category === 'repairs' || Object.hasOwn(publicResearchLabels, category))
+      ? category as PublicResearchScope | 'repairs' : null;
     const query = (requested.get('q') ?? '').trim();
     return { caseId: id('case'), recordId: id('record'), scope,
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
@@ -64,7 +67,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
   const [communityQuery, setCommunityQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
-    || section === 'evidence' || section === 'templates' ? null : section;
+    || section === 'evidence' || section === 'templates' || section === 'repairs' ? null : section;
   const results = useMemo(() => scope ? findPublicResearch(query, scope).filter(group => group.rows.length) : [], [query, scope]);
 
   function navigate(next: Section) {
@@ -104,7 +107,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
       summary={section === 'overview' ? 'Document repairs, connect evidence, and look up PS5 diagnostics.' : undefined}
       footer={<a href={evidenceRepository} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
       action={<button className="button primary" type="button" onClick={() => {
-        if (scope || section === 'templates') navigate('cases');
+        if (scope || section === 'templates' || section === 'repairs') navigate('cases');
         setTemplate(null);
         setCreating(true);
       }}><Plus size={17}/> New case</button>}>
@@ -132,6 +135,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
           </button>
         </li>)}
       </ul></section>}
+      {section === 'repairs' && <PublicRepairOutcomes key={query} initialCode={query} open={openCase} onDiagnostic={onDiagnostic}/>}
       {scope && <section className="card">
         <h2>Find a code or research topic</h2>
         <div className="typed-editor">
@@ -140,6 +144,7 @@ export default function PublicResearch({ initialCode, initialSequence, onDiagnos
         </div>
         {caseCode && <div className="button-row">
           <button type="button" className="button" onClick={() => { navigate('cases'); setCommunityQuery(caseCode); }}>Find community cases for <code>{caseCode}</code></button>
+          <button type="button" className="button" onClick={() => { navigate('repairs'); setQuery(caseCode); }}>Find repair outcomes for <code>{caseCode}</code></button>
           {caseCode.startsWith('808710') && <a className="button" href={flashControllerSource} target="_blank" rel="noopener noreferrer">GitHub evidence for 808710xx <ArrowUpRight size={15}/></a>}
         </div>}
         <p role="status">{total ? `${total.toLocaleString()} matching records` : 'No matching research records.'}</p>

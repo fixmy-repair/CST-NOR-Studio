@@ -124,6 +124,9 @@
 .public-emc-callbacks .text-button { white-space: normal; text-align: left; }
 .emc-fingerprint { overflow-wrap: anywhere; }
 .public-evidence-source p { margin-block: 6px; }
+.repair-result-label { margin-inline-start: 6px; }
+.research-case-form .repair-family-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.research-case-form .repair-family-filter input { width: auto; }
 .research-layout code { color: var(--purple); }
 .research-layout :is(.card small,.detail-grid dt,.detail-grid dd,.public-research-results summary small) { color: var(--muted); }
 .research-layout :is(.typed-editor,.research-case-form) {
