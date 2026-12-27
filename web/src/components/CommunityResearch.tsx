@@ -4,6 +4,7 @@ import { communityCaseLink, communityPageSize, recordKinds, repairResults, type 
   type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
+import { MeasurementFields, ReportedReadings, type MeasurementDraft } from './CommunityMeasurements';
 import type { CaseTemplate } from '../research/case-templates';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
@@ -44,6 +45,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
   const [detail, setDetail] = useState<CommunityCaseDetail | null>(null);
   const [filter, setFilter] = useState<RecordKind | 'all'>('all');
   const [draft, setDraft] = useState<RecordKind | null>(null);
+  const [readings, setReadings] = useState<MeasurementDraft[]>([]);
   const [validationTarget, setValidationTarget] = useState<CommunityRecord | null>(null);
   const recordForm = useRef<HTMLFormElement>(null);
   const [query, setQuery] = useState(seedQuery);
@@ -91,7 +93,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
     setWorking(true);
     setSaveError('');
     try {
-      const result = await request<{ id: string }>('', { ...values, action, caseId: selected, kind: draft });
+      const measurements = action === 'record' && draft === 'measurement' ? readings : undefined;
+      const result = await request<{ id: string }>('', { ...values, action, caseId: selected, kind: draft, measurements });
       if (action === 'case') {
         setCreating(false);
         select(result.id);
@@ -200,7 +203,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         <div className="research-record-actions">{addKinds.map(kind => {
           const Icon = icons[kind];
           return <button key={kind} type="button" className="button" aria-pressed={draft === kind}
-            onClick={() => { setSaveError(''); setValidationTarget(null); setDraft(kind); }}><Icon size={19}/>{recordKinds[kind]}<Plus size={16}/></button>;
+            onClick={() => { setSaveError(''); setValidationTarget(null); setReadings([]); setDraft(kind); }}><Icon size={19}/>{recordKinds[kind]}<Plus size={16}/></button>;
         })}</div>
         {draft && <form key={validationTarget?.id ?? draft} ref={recordForm} className="research-case-form" onSubmit={event => void save(event, 'record')}>
           <h3>Add {recordKinds[draft]}</h3>
@@ -208,7 +211,9 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
             <input type="hidden" name="repairId" value={validationTarget.id}/>
           </p>}
           <label>Title <input name="title" required maxLength={160}/></label>
-          <label>Observations or results <textarea name="notes" rows={4} required maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
+          <label>Observations or results <textarea name="notes" rows={4} required={draft !== 'measurement' || !readings.length}
+            maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
+          {draft === 'measurement' && <MeasurementFields readings={readings} onChange={setReadings}/>}
           {(draft === 'repair' || draft === 'validation') && <>
             <label>Result <select name="result" required defaultValue={draft === 'repair' ? 'pending' : ''}>
               <option value="" disabled>Choose a result</option>
@@ -241,7 +246,8 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           {item.result && <span className="research-kind repair-result-label">{repairResults[item.result]}</span>}
           <h3>{item.title}</h3>
           <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
-          <p className="community-notes">{item.notes}</p>
+          <ReportedReadings readings={item.measurements ?? []}/>
+          {item.notes && <p className="community-notes">{item.notes}</p>}
           {item.verification && <p className="community-notes"><strong>Test conditions</strong><br/>{item.verification}</p>}
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}

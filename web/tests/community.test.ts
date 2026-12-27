@@ -10,7 +10,7 @@ let allowed: boolean;
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql']) {
+  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql', '0003_repair_outcomes.sql', '0004_measurement_readings.sql']) {
     sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
   }
   allowed = true;
@@ -228,4 +228,36 @@ it('limits evidence and linked repairs to the recorded board revision', async ()
   const boardOnly = await (await get('?view=repairs&board=EDM-05X')).json();
   expect(boardOnly.records).toEqual([expect.objectContaining({ id: fixtures[4].repairId, diagnostic: null })]);
   expect((await get('?view=evidence&board=EDM')).status).toBe(400);
+});
+
+it('preserves measurement values and separates linked and same-case diagnostic context', async () => {
+  const { id: caseId } = await (await post({ action: 'case', title: 'Measurement fixture', board: 'EDM-010', symptoms: 'Fixture.' })).json();
+  const { id: otherCase } = await (await post({ action: 'case', title: 'Other measurement case', board: 'EDM-020', symptoms: 'Fixture.' })).json();
+  const common = { action: 'record', caseId, title: 'Captured reading' };
+  const { id: diagnostic } = await (await post({ ...common, kind: 'log', notes: 'Recorded code', code: '80810001', sequence: '2039' })).json();
+  const measurements = [{ point: 'Test point fixture', value: '-0.120', unit: 'V', conditions: 'Cold fixture', approximate: true },
+    { point: 'Standby current', value: '238', unit: 'mA', conditions: 'Initialization', approximate: false }];
+  const linked = await post({ ...common, kind: 'measurement', relatedId: diagnostic, relation: 'supports', measurements });
+  expect(linked.status).toBe(201);
+  const { id } = await linked.json();
+  const { id: separate } = await (await post({ ...common, kind: 'measurement', notes: 'Historical note only' })).json();
+  const { id: recorded } = await (await post({ ...common, kind: 'measurement', code: '80810001', sequence: '2039', measurements })).json();
+  await post({ ...common, caseId: otherCase, kind: 'measurement', code: '80810001', sequence: '2039', measurements });
+  expect((await post({ ...common, kind: 'measurement', measurements: [{ ...measurements[0], unit: 'unknown' }] })).status).toBe(400);
+  expect((await post({ ...common, kind: 'measurement', measurements: [{ ...measurements[0], value: '12 V' }] })).status).toBe(400);
+  expect((await post({ ...common, kind: 'evidence', notes: 'Wrong kind', measurements })).status).toBe(400);
+
+  const filter = '?view=measurements&board=EDM-010&code=80810001&sequence=2039';
+  const { records } = await (await get(filter)).json();
+  expect(records).toHaveLength(3);
+  expect(records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id, code: '', notes: '', measurements, diagnostic: { id: diagnostic, code: '80810001', sequence: '2039', relation: 'linked' } }),
+    expect.objectContaining({ id: separate, measurements: [], diagnostic: { id: diagnostic, code: '80810001', sequence: '2039', relation: 'same case' } }),
+    expect.objectContaining({ id: recorded, diagnostic: { id: recorded, code: '80810001', sequence: '2039', relation: 'recorded' } }),
+  ]));
+  const byPoint = await (await get(`${filter}&point=standby`)).json();
+  expect(byPoint.records.map((row: { id: string }) => row.id).sort()).toEqual([id, recorded].sort());
+  expect((await (await get('?view=measurements&board=EDM-010&code=80810001&sequence=217F')).json()).records).toEqual([]);
+  const timeline = (await (await get('?case=' + caseId)).json()).records;
+  expect(timeline).toContainEqual(expect.objectContaining({ id, measurements }));
 });

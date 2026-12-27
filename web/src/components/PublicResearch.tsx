@@ -32,6 +32,7 @@ const sections = [
   { id: 'all', label: 'Search all research', icon: Search },
 ] as const;
 type Section = (typeof sections)[number]['id'];
+type ResearchDiagnosticSearch = DiagnosticSearch & { measurements?: boolean };
 
 const toolkitItems = [
   { id: 'diagnostic', label: 'ErrorManager and UART / EMC', icon: Terminal, description: 'Search error codes and diagnostic context.' },
@@ -64,6 +65,7 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
     const board = requested.get('board')?.slice(0, 48);
     return { caseId: id('case'), recordId: id('record'), scope,
       filter: { code, sequence: recordedSequence(requested.get('psq')) ?? undefined,
+        measurements: requested.get('kind') === 'measurement',
         board: recordedBoard(board ?? null) ?? board, mask: code && mask && codeRange(code, mask) ? mask : undefined },
       query: scope && query.length <= 160 && !/[\u0000-\u001f\u007f]/.test(query) ? query : '' };
   }, []);
@@ -74,7 +76,7 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
   const [caseId, setCaseId] = useState(landing.caseId);
   const [recordId, setRecordId] = useState(landing.recordId);
   const [communityQuery, setCommunityQuery] = useState('');
-  const [diagnosticFilter, setDiagnosticFilter] = useState<DiagnosticSearch>(() =>
+  const [diagnosticFilter, setDiagnosticFilter] = useState<ResearchDiagnosticSearch>(() =>
     (landing.scope === 'evidence' || landing.scope === 'repairs') && !initialCode ? landing.filter : {});
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
@@ -118,11 +120,11 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
   function openRepairs() {
     findRepairs({ code: caseCode ?? undefined, sequence: caseStep });
   }
-  function findEvidence(filter: DiagnosticSearch) {
+  function findEvidence(filter: ResearchDiagnosticSearch) {
     navigate('evidence');
     setDiagnosticFilter(filter);
   }
-  const filteredEvidence = section === 'evidence' && (diagnosticFilter.code || diagnosticFilter.sequence || diagnosticFilter.board);
+  const filteredEvidence = section === 'evidence' && (diagnosticFilter.code || diagnosticFilter.sequence || diagnosticFilter.board || diagnosticFilter.measurements);
   const filterKey = JSON.stringify(diagnosticFilter);
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
@@ -139,6 +141,8 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         setTemplate(null);
         setCreating(true);
       }}><Plus size={17}/> New case</button>}>
+      {section === 'evidence' && !filteredEvidence && <button type="button" className="button research-fit"
+        onClick={() => findEvidence({ measurements: true })}>Browse bench measurements</button>}
       {(section === 'overview' || section === 'cases' || section === 'compare' || (section === 'evidence' && !filteredEvidence)) &&
         <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template}
@@ -169,7 +173,8 @@ export default function PublicResearch({ initialCode, initialSequence, nor, onDi
         open={openCase} onDiagnostic={onDiagnostic}/>}
       {filteredEvidence && <>
         <button className="button research-fit" type="button" onClick={() => setDiagnosticFilter({})}>Browse all evidence</button>
-        <PublicCaseEvidence key={filterKey} {...diagnosticFilter} initialFamily={!!diagnosticFilter.mask} open={openCase}/>
+        <PublicCaseEvidence key={filterKey} {...diagnosticFilter} initialFamily={!!diagnosticFilter.mask}
+          initialMeasurements={diagnosticFilter.measurements} open={openCase}/>
       </>}
       {scope && <section className="card">
         <h2>Find a code or research topic</h2>

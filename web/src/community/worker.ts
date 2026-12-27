@@ -1,6 +1,7 @@
 import {
-  codeRange, communityId, communityPageSize, recordedBoard, recordedCode, recordedSequence, recordKinds, repairResults,
-  type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type CommunityRecord, type CommunityRepairHit,
+  codeRange, communityId, communityPageSize, maxMeasurementReadings, measurementUnits, recordedBoard, recordedCode,
+  recordedSequence, recordKinds, repairResults, type CommunityCase, type CommunityComparison, type CommunityEvidenceHit,
+  type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
 
 interface Statement {
@@ -88,6 +89,25 @@ function markdownSource(value: string) {
   throw new CommunityError('Use a GitHub link to a Markdown file.');
 }
 
+function measurementReadings(data: Record<string, unknown>, kind: string): MeasurementReading[] {
+  const submitted = data.measurements;
+  if (submitted === undefined) return [];
+  if (kind !== 'measurement' || !Array.isArray(submitted) || submitted.length > maxMeasurementReadings) {
+    throw new CommunityError(`Add up to ${maxMeasurementReadings} readings to a measurement record.`);
+  }
+  return submitted.map((item, index) => {
+    const problem = new CommunityError(`Check the test point, decimal value, and unit for reading ${index + 1}.`);
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw problem;
+    const row = item as Record<string, unknown>;
+    const point = field(row, 'point', 120, true);
+    const value = field(row, 'value', 24, true);
+    const unit = measurementUnits.find(candidate => candidate === row.unit);
+    if (!unit || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)
+      || (row.approximate !== undefined && typeof row.approximate !== 'boolean')) throw problem;
+    return { point, value, unit, conditions: field(row, 'conditions', 300), approximate: row.approximate === true };
+  });
+}
+
 function diagnosticFilter(params: URLSearchParams) {
   const rawCode = params.get('code');
   const rawSequence = params.get('sequence');
@@ -138,6 +158,47 @@ async function evidenceSearch(db: CommunitySession, params: URLSearchParams, off
     ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
   `).bind(...values, pageSize + 1, offset).all<CommunityEvidenceHit>();
   return { records: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
+async function measurementSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
+  const { conditions, values } = diagnosticFilter(params);
+  const board = boardFilter(params);
+  const point = field({ point: params.get('point') ?? '' }, 'point', 120);
+  const context = conditions.length ? `
+    WITH diagnostics AS (
+      SELECT r.id, r.case_id, r.kind, r.code, r.sequence, r.related_id, r.created_at
+      FROM community_records r JOIN community_cases c ON c.id = r.case_id
+      WHERE r.hidden = 0 AND c.hidden = 0 AND ${conditions.join(' AND ')}
+    ), associations AS (
+      SELECT r.id AS measurement, d.id, d.kind AS diagnosticKind, d.code, d.sequence, d.created_at,
+        CASE WHEN r.id = d.id THEN 0
+          WHEN r.related_id = d.id OR d.related_id = r.id OR EXISTS (
+            SELECT 1 FROM community_archived_links l WHERE l.relation = 'related'
+              AND ((l.record_id = r.id AND l.target_id = d.id) OR (l.record_id = d.id AND l.target_id = r.id))
+          ) THEN 1 ELSE 2 END AS priority
+      FROM community_records r JOIN diagnostics d ON d.case_id = r.case_id
+      WHERE r.kind = 'measurement' AND r.hidden = 0
+    ), matches AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY measurement ORDER BY priority, (diagnosticKind = 'log') DESC, created_at DESC, id DESC) AS rank
+      FROM associations
+    )` : '';
+  const match = conditions.length
+    ? "json_object('id', m.id, 'code', m.code, 'sequence', m.sequence, 'relation', CASE m.priority WHEN 0 THEN 'recorded' WHEN 1 THEN 'linked' ELSE 'same case' END)"
+    : 'NULL';
+  const { results } = await db.prepare(`
+    ${context}
+    SELECT ${evidenceColumns}, r.notes, r.measurements, ${match} AS diagnostic
+    FROM community_records r JOIN community_cases c ON c.id = r.case_id
+    ${conditions.length ? 'JOIN matches m ON m.measurement = r.id AND m.rank = 1' : ''}
+    WHERE r.kind = 'measurement' AND r.hidden = 0 AND c.hidden = 0
+      ${board ? `AND ${boardMatches}` : ''}
+      ${point ? "AND EXISTS (SELECT 1 FROM json_each(r.measurements) reading WHERE instr(lower(reading.value->>'point'), lower(?)) > 0)" : ''}
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
+  `).bind(...values, ...(board ? [board] : []), ...(point ? [point] : []), pageSize + 1, offset)
+    .all<Omit<CommunityMeasurementHit, 'measurements' | 'diagnostic'> & { measurements: string; diagnostic: string | null }>();
+  return { records: results.slice(0, pageSize).map(({ measurements, diagnostic, ...record }) => ({
+    ...record, measurements: JSON.parse(measurements), diagnostic: diagnostic ? JSON.parse(diagnostic) : null,
+  })), more: results.length > pageSize };
 }
 
 async function repairSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
@@ -239,6 +300,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
       if (searchParams.get('view') === 'repairs') return response(await repairSearch(db, searchParams, offset));
+      if (searchParams.get('view') === 'measurements') return response(await measurementSearch(db, searchParams, offset));
       const left = searchParams.get('compare');
       if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with')));
       const id = searchParams.get('case');
@@ -262,7 +324,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
           SELECT r.id, CASE WHEN r.validates_repair IS NULL THEN r.kind ELSE 'validation' END AS kind,
             r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
-            r.repair_result AS result, r.verification, validated.id AS validatesRepair, validated.title AS validatesTitle,
+            r.repair_result AS result, r.verification, r.measurements, validated.id AS validatesRepair, validated.title AS validatesTitle,
             (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'result', item.repair_result))
               FROM (SELECT v.id, v.title, v.repair_result FROM community_records v
                 WHERE v.validates_repair = r.id AND v.hidden = 0
@@ -275,13 +337,14 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
           FROM community_records r LEFT JOIN community_records related ON related.id = r.related_id AND related.hidden = 0
           LEFT JOIN community_records validated ON validated.id = r.validates_repair AND validated.hidden = 0
           WHERE r.case_id = ? AND r.hidden = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
-        `).bind(voter, id, pageSize + 1, offset).all<Omit<CommunityRecord, 'archiveLinks' | 'validations'> & { linked: string; tests: string }>();
+        `).bind(voter, id, pageSize + 1, offset)
+          .all<Omit<CommunityRecord, 'archiveLinks' | 'validations' | 'measurements'> & { linked: string; tests: string; measurements: string }>();
         const diagnosis = await db.prepare(`
           SELECT title, notes FROM community_records WHERE case_id = ? AND kind = 'diagnosis' AND hidden = 0
           ORDER BY created_at DESC, id DESC LIMIT 1
         `).bind(id).first();
-        const records = results.slice(0, pageSize).map(({ linked, tests, ...record }) => ({
-          ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests),
+        const records = results.slice(0, pageSize).map(({ linked, tests, measurements, ...record }) => ({
+          ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests), measurements: JSON.parse(measurements),
         }));
         return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
       }
@@ -342,14 +405,16 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (relatedId ? !communityId.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
         throw new CommunityError('Check the evidence relationship.');
       }
+      const readings = measurementReadings(data, kind);
       const result = await db.prepare(`
         INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,sequence,
-          repair_result,verification,validates_repair)
-        SELECT ?,c.id,?,?,?,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+          repair_result,verification,validates_repair,measurements)
+        SELECT ?,c.id,?,?,?,?,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0 AND r.kind='repair'))
-      `).bind(id, isValidation ? 'evidence' : kind, field(data, 'title', 160, true), field(data, 'notes', 3500, true), code,
+      `).bind(id, isValidation ? 'evidence' : kind, field(data, 'title', 160, true), field(data, 'notes', 3500, !readings.length), code,
         markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, sequence, outcome, verification, repair || null,
+        JSON.stringify(readings),
         caseId, relatedId || null, relatedId || null, repair || null, repair || null).run();
       if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
       return response({ id }, 201);

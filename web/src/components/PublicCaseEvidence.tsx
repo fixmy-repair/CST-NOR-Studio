@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { codeRange, communityPageSize, recordedBoard, recordKinds, type CommunityEvidencePage, type DiagnosticSearch } from '../community/contract';
+import { codeRange, communityPageSize, recordedBoard, recordKinds, type CommunityEvidencePage, type CommunityMeasurementPage,
+  type DiagnosticSearch } from '../community/contract';
 import { fetchCommunity } from '../community/client';
+import { ReportedReadings } from './CommunityMeasurements';
 
-export default function PublicCaseEvidence({ code, mask, sequence, board: initialBoard, initialFamily = false, open }: DiagnosticSearch & {
+export default function PublicCaseEvidence({ code, mask, sequence, board: initialBoard, initialFamily = false, initialMeasurements = false, open }: DiagnosticSearch & {
   initialFamily?: boolean;
+  initialMeasurements?: boolean;
   open: (caseId: string, recordId: string) => void;
 }) {
   const [useFamily, setUseFamily] = useState(initialFamily);
   const [board, setBoard] = useState(initialBoard ?? '');
+  const [measurementsOnly, setMeasurementsOnly] = useState(initialMeasurements);
+  const [point, setPoint] = useState('');
   const [matchStep, setMatchStep] = useState(!!sequence);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<CommunityEvidencePage | null>(null);
+  const [results, setResults] = useState<CommunityEvidencePage | CommunityMeasurementPage | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,7 +33,7 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
   useEffect(() => {
     if (!query) return;
     const controller = new AbortController();
-    void fetchCommunity<CommunityEvidencePage>(query + `&offset=${offset}`, undefined, controller.signal)
+    void fetchCommunity<CommunityEvidencePage | CommunityMeasurementPage>(query + `&offset=${offset}`, undefined, controller.signal)
       .then(page => { if (!controller.signal.aborted) setResults(page); })
       .catch(error => { if (!controller.signal.aborted) setError(error.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -41,11 +46,12 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
       setError('Enter a supported board revision such as EDM-044.');
       return;
     }
-    const params = new URLSearchParams({ view: 'evidence' });
+    const params = new URLSearchParams({ view: measurementsOnly ? 'measurements' : 'evidence' });
     if (code) params.set('code', code);
     if (useFamily && family && mask) params.set('mask', mask);
     if (sequence && (!code || matchStep)) params.set('sequence', sequence);
     if (revision) params.set('board', revision);
+    if (measurementsOnly && point.trim()) params.set('point', point.trim());
     setOffset(0);
     setError('');
     setResults(null);
@@ -64,6 +70,10 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
     <form className="research-case-form" onSubmit={event => { event.preventDefault(); search(); }}>
       <label>Board revision <input value={board} maxLength={12} placeholder="EDM-044"
         onChange={event => { setBoard(event.target.value); reset(); }}/></label>
+      <label className="checkline"><input type="checkbox" checked={measurementsOnly}
+        onChange={event => { setMeasurementsOnly(event.target.checked); reset(); }}/> Measurements from matching cases</label>
+      {measurementsOnly && <label>Test point or quantity <input value={point} maxLength={120}
+        onChange={event => { setPoint(event.target.value); reset(); }}/></label>}
       <div className="button-row">
         {family && <label className="checkline">
           <input type="checkbox" checked={useFamily} onChange={event => { setUseFamily(event.target.checked); reset(); }}/>
@@ -73,8 +83,8 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
           <input type="checkbox" checked={matchStep} onChange={event => { setMatchStep(event.target.checked); reset(); }}/>
           Same record includes PSQ <code>{sequence}</code>
         </label>}
-        {!query && <button type="submit" className="button" disabled={!code && !sequence && !board.trim()}>
-          Search public evidence{(code || sequence) && <> for <code>{code ?? `PSQ ${sequence}`}</code></>}
+        {!query && <button type="submit" className="button" disabled={!measurementsOnly && !code && !sequence && !board.trim()}>
+          {measurementsOnly ? 'Search measurements' : 'Search public evidence'}{(code || sequence) && <> for <code>{code ?? `PSQ ${sequence}`}</code></>}
         </button>}
       </div>
     </form>
@@ -91,6 +101,15 @@ export default function PublicCaseEvidence({ code, mask, sequence, board: initia
                 record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</small>
             </span>
           </button>
+          {'measurements' in record && <div className="evidence-measurement-details">
+            {record.notes && <p className="community-notes">{record.notes}</p>}
+            <ReportedReadings readings={record.measurements}/>
+            {record.diagnostic && record.diagnostic.id !== record.id && <button type="button" className="text-button"
+              onClick={() => open(record.caseId, record.diagnostic!.id)}>
+              {record.diagnostic.relation === 'linked' ? 'Linked diagnostic' : 'Diagnostic in the same case'}{' '}
+              <code>{[record.diagnostic.code, record.diagnostic.sequence && `PSQ ${record.diagnostic.sequence}`].filter(Boolean).join(' · ')}</code>
+            </button>}
+          </div>}
           {record.source && <a className="button evidence-citation" href={record.source} target="_blank" rel="noopener noreferrer">
             GitHub evidence <ArrowUpRight size={14} aria-hidden="true"/>
           </a>}
