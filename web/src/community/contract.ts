@@ -5,6 +5,10 @@ import type { BenchComparisonData } from '../research/bench-comparison';
 export { repairResults, type RepairResult } from '../research/repair-validation';
 
 export const communityPath = '/__cst/community';
+export const communityPhotoPath = `${communityPath}/photo/`;
+export const communityPhotoLimit = 4;
+export const communityPhotoBytes = 1024 * 1024;
+export const communityPhotoDimension = 1600;
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 export const communityReportReasons = {
   spam: 'Spam', abuse: 'Harassment or abuse', privacy: 'Private information', incorrect: 'Inaccurate or misleading', other: 'Other',
@@ -88,6 +92,7 @@ export interface ArchivedEvidenceLink {
 }
 
 export interface CommunityRecord {
+  photoIds?: string[];
   id: string;
   kind: RecordKind;
   title: string;
@@ -124,6 +129,7 @@ export interface CommunityOverview {
 }
 
 export interface CommunityCaseDetail {
+  photoIds?: string[];
   reportSitekey?: string;
   case: CommunityCase;
   diagnosis: Pick<CommunityRecord, 'title' | 'notes'> | null;

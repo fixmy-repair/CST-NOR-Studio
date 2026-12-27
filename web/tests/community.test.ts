@@ -766,16 +766,76 @@ it('accepts private public reports and restricts dismissal and case removal to t
   expect(sqlite.prepare('SELECT hidden FROM community_cases WHERE id=?').get(caseId)).toEqual({ hidden: 1 });
 });
 
-it('still publishes only reviewed cases with commit-pinned GitHub evidence', async () => {
-  mockCommunityVerification();
+it('publishes reviewed cases without requiring an external evidence link', async () => {
   const owner = seedSession('owner');
   const { id } = await (await submit({ action: 'case', title: 'Private draft', symptoms: 'Raw notes' })).json();
-  const source = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/' + 'a'.repeat(40) + '/docs/evidence/fixture.md';
   const publish = { action: 'moderate', id, kind: 'submission', decision: 'approve', reviewed: true,
     title: 'Reviewed case', notes: 'Verified one beep.', board: 'EDM-044' };
-  expect((await submit({ ...publish, source: source.replace('a'.repeat(40), 'main') }, { Cookie: owner })).status).toBe(400);
-  expect((await submit({ ...publish, source }, { Cookie: owner })).status).toBe(200);
+  expect((await get(`?case=${id}`)).status).toBe(404);
+  expect((await submit(publish, { Cookie: owner })).status).toBe(200);
   expect(await (await get(`?case=${id}`)).json()).toMatchObject({
-    case: { title: 'Reviewed case', symptoms: 'Verified one beep.', evidence: source },
+    case: { title: 'Reviewed case', symptoms: 'Verified one beep.' }, photoIds: [],
   });
+});
+
+it('keeps uploaded photos private until approved, strips metadata, and shows photos on the case and repair', async () => {
+  const owner = seedSession('owner');
+  const bucket = new Map<string, Uint8Array>();
+  env.COMMUNITY_PHOTOS = {
+    async put(id, bytes) { bucket.set(id, bytes); },
+    async get(id) {
+      const bytes = bucket.get(id);
+      return bytes ? { body: new Blob([new Uint8Array(bytes)]).stream(), size: bytes.length } : null;
+    },
+    async delete(keys) { for (const key of keys) bucket.delete(key); },
+  };
+  const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAAqADAAQAAAABAAAAAgAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAAgACAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A8iv/APj+uP8Aro/8zVSrd/8A8f1x/wBdH/maqV9gf0Yf/9k=', 'base64');
+  const note = Buffer.from('Synthetic private EXIF test text');
+  const app = Buffer.concat([Buffer.from([0xff, 0xe1, 0, note.length + 2]), note]);
+  const withExif = new Uint8Array(Buffer.concat([jpeg.subarray(0, 2), app, jpeg.subarray(2)]));
+  const upload = (data: object, cookie: string, bytes = withExif) => {
+    const body = new FormData();
+    body.set('submission', JSON.stringify(data));
+    body.set('photo', new File([bytes], 'bench-fixture.jpg', { type: 'image/jpeg' }));
+    return communityRequest(new Request(url, { method: 'POST', headers: { Origin: 'http://localhost', Cookie: cookie }, body }), env);
+  };
+  const image = (id: string, cookie = '', submission = '') => communityRequest(new Request(
+    url + '/photo/' + id + (submission ? '?submission=' + submission : ''), { headers: { Cookie: cookie } }), env);
+  const draft = { action: 'case', title: 'Case with photo', symptoms: 'Intermittent power' };
+  expect((await upload(draft, '')).status).toBe(401);
+  expect((await upload(draft, contributor, Uint8Array.from([255, 216, 0]))).status).toBe(400);
+  const creation = await upload(draft, contributor);
+  expect(creation.status).toBe(202);
+  const { id: caseId } = await creation.json();
+  const queue = await (await get('?view=moderation', owner)).json();
+  const [photo] = queue.submissions[0].payload.photoIds;
+  expect((await image(photo)).status).toBe(404);
+  expect((await image(photo, contributor, caseId)).status).toBe(403);
+  const preview = await image(photo, owner, caseId);
+  expect(preview.status).toBe(200);
+  expect(preview.headers.get('Content-Type')).toBe('image/jpeg');
+  expect(Buffer.from(await preview.arrayBuffer()).includes(note)).toBe(false);
+  const review = { action: 'moderate', kind: 'submission', decision: 'approve', reviewed: true, title: draft.title, notes: draft.symptoms, id: caseId };
+  expect((await submit({ ...review, photoIds: ['0'.repeat(64)] }, { Cookie: owner })).status).toBe(400);
+  expect((await submit({ ...review, photoIds: [photo] }, { Cookie: owner })).status).toBe(200);
+  expect((await image(photo)).status).toBe(200);
+  expect((await (await get(`?case=${caseId}`)).json()).photoIds).toEqual([photo]);
+
+  const repair = await upload({ action: 'record', kind: 'repair', caseId, title: 'Test repair', result: 'pending' }, contributor);
+  expect(repair.status).toBe(202);
+  const { id: repairId } = await repair.json();
+  const [repairPhoto] = (await (await get('?view=moderation', owner)).json()).submissions[0].payload.photoIds;
+  expect((await submit({ ...review, id: repairId, title: 'Test repair', notes: '', photoIds: [repairPhoto] }, { Cookie: owner })).status).toBe(200);
+  const detail = await (await get(`?case=${caseId}`)).json();
+  expect(detail.records).toContainEqual(expect.objectContaining({ id: repairId, photoIds: [repairPhoto] }));
+
+  const withheld = await upload({ ...draft, title: 'Case with an excluded photo' }, contributor);
+  const { id: withheldId } = await withheld.json();
+  const [excludedPhoto] = (await (await get('?view=moderation', owner)).json()).submissions[0].payload.photoIds;
+  expect((await submit({ ...review, id: withheldId, photoIds: [] }, { Cookie: owner })).status).toBe(200);
+  expect(bucket.has(excludedPhoto)).toBe(false);
+  expect((await image(excludedPhoto)).status).toBe(404);
+  expect((await submit({ action: 'remove-case', id: caseId }, { Cookie: owner })).status).toBe(200);
+  expect((await image(photo)).status).toBe(404);
+  expect((await image(repairPhoto)).status).toBe(404);
 });

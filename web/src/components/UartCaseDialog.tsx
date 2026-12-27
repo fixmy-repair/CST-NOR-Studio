@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { fetchCommunity } from '../community/client';
+import { formPhotos, submitWithPhotos } from '../community/photo-client';
+import { CommunityPhotoPicker } from './CommunityPhotos';
 import { accountUrl, useCommunityAccount } from '../community/account-client';
 import { communityPageSize, type CommunityCase, type CommunityOverview } from '../community/contract';
 import { builtInCaseTemplates } from '../research/case-templates';
@@ -46,16 +48,19 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canContribute || busy || (mode === 'existing' && !selectedCase)) return;
-    const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const form = new FormData(event.currentTarget);
+    const photos = mode === 'new' ? formPhotos(form) : [];
+    form.delete('photo');
+    const values = Object.fromEntries(form);
     const body = mode === 'existing' ? {
-      action: 'uart-batch', caseId: selectedCase?.id, notes: values.notes, source: values.source, records,
+      action: 'uart-batch', caseId: selectedCase?.id, notes: values.notes, records,
     } : { action: 'uart-case', ...values, records };
-    const key = JSON.stringify(body);
+    const key = JSON.stringify([body, photos.map(file => [file.name, file.size, file.lastModified])]);
     if (lastRequest.current?.key !== key) lastRequest.current = { key, id: crypto.randomUUID() };
     setBusy(true);
     setError('');
     try {
-      const receipt = await fetchCommunity<{ id: string; count: number }>('', { ...body, requestId: lastRequest.current.id });
+      const receipt = await submitWithPhotos<{ id: string; count: number }>({ ...body, requestId: lastRequest.current.id }, photos);
       const title = mode === 'new' ? String(values.title).trim() : selectedCase?.title ?? '';
       onSaved({ ...receipt, title, newCase: mode === 'new' });
     } catch (error) {
@@ -95,10 +100,10 @@ export default function UartCaseDialog({ records, onClose, onSaved }: {
           <button type="button" className="button" disabled={!page?.more} onClick={() => setOffset(offset + communityPageSize)}>More cases</button>
         </div>}
         <label>Notes (optional) <textarea name="notes" rows={3} maxLength={3500}/></label>
-        <label>GitHub Markdown evidence (optional) <input name="source" type="url" maxLength={640}/></label>
       </fieldset>
       <fieldset className="uart-case-fields" hidden={mode !== 'new'} disabled={mode !== 'new' || busy}>
         <PublicNewCaseFields templates={templates}/>
+        {mode === 'new' && <CommunityPhotoPicker/>}
       </fieldset>
       <p className="muted">{mode === 'new' ? 'The case and its UART records will be reviewed together.' : 'The UART records will be reviewed before appearing on the case.'}</p>
       {error && <p className="uart-case-error" role="alert">{error}</p>}

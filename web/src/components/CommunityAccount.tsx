@@ -3,12 +3,13 @@ import { fetchCommunity } from '../community/client';
 import type { AccountStatus } from '../community/account-client';
 import { communityCaseLink, communityCaseStatuses, communityReportReasons } from '../community/contract';
 import { CommunityRemoveButton, type PendingCommunityReport } from './CommunityReportActions';
+import { CommunityPhotoGallery } from './CommunityPhotos';
 
 type Signup = { id: string; username: string; application: string; createdAt: string };
 type PendingSubmission = {
   id: string; action: 'case' | 'record'; username?: string; caseTitle?: string;
   payload: { title: string; symptoms?: string; notes?: string; board?: string; model?: string; edition?: string; boardNotes?: string;
-    status?: string; source?: string; verification?: string; kind?: string; code?: string; sequence?: string;
+    status?: string; photoIds?: string[]; verification?: string; kind?: string; code?: string; sequence?: string;
     socTemperatureC?: number; ambientTemperatureC?: number; batchId?: string; batchPosition?: number; batchSize?: number;
     measurements?: unknown[]; uartRecords?: { id: string; code: string; sequence: string; socTemperatureC?: number; ambientTemperatureC?: number }[] };
 };
@@ -49,12 +50,13 @@ function OwnerDashboard() {
     event.preventDefault();
     if (busy) return;
     const data = formFields(event);
+    const photoIds = new FormData(event.currentTarget).getAll('photoId').filter(value => typeof value === 'string');
     const decision = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value ?? 'approve';
     setBusy(id);
     setError('');
     setMessage('');
     try {
-      await fetchCommunity('', { ...data, action: 'moderate', kind, id, decision,
+      await fetchCommunity('', { ...data, action: 'moderate', kind, id, decision, photoIds,
         reviewed: data.reviewed === 'on', includeMeasurements: data.includeMeasurements === 'on' });
       setMessage(decision === 'approve' ? 'Approved.' : 'Rejected.');
       setRefresh(value => value + 1);
@@ -114,9 +116,8 @@ function OwnerDashboard() {
               </>}
               {(p.kind === 'repair' || p.kind === 'validation') && <label className="field wide"><span>Verification</span>
                 <textarea name="verification" defaultValue={p.verification} required={p.kind === 'validation'} maxLength={1500}/></label>}
-              <label className="field wide"><span>Commit-pinned GitHub Markdown evidence</span>
-                <input name="source" type="url" defaultValue={p.source} maxLength={640} required/></label>
             </div>
+            <CommunityPhotoGallery photoIds={p.photoIds} submission={item.id}/>
             {(p.code || p.sequence || p.socTemperatureC != null || p.ambientTemperatureC != null) &&
               <p>{[p.code, p.sequence && `PSQ ${p.sequence}`, p.socTemperatureC != null && `SoC ${p.socTemperatureC} °C`,
                 p.ambientTemperatureC != null && `Ambient ${p.ambientTemperatureC} °C`].filter(Boolean).join(' · ')}</p>}

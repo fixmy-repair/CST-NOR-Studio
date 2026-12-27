@@ -8,6 +8,11 @@ interface Statement {
 export interface CommunitySession { prepare(sql: string): Statement }
 
 export interface CommunityEnvironment {
+  COMMUNITY_PHOTOS?: {
+    put(key: string, value: Uint8Array): Promise<unknown>;
+    get(key: string): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null>;
+    delete(keys: string[]): Promise<void>;
+  };
   CST_AUTH_KEY?: string;
   CST_TURNSTILE_SITEKEY?: string;
   CST_TURNSTILE_SECRET?: string;

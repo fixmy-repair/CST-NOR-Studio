@@ -4,6 +4,8 @@ import { communityCaseLink, communityComparisonLink, communityCaseStatuses, comm
   type CommunityCase, type CommunityCaseDetail, type ArchivedEvidenceLink, type CommunityComparison,
   type CommunityOverview, type CommunityRecord, type ComparisonMode, type ComparisonRecord, type ComparisonSelection, type RecordKind } from '../community/contract';
 import { fetchCommunity as request } from '../community/client';
+import { formPhotos, submitWithPhotos } from '../community/photo-client';
+import { CommunityPhotoGallery, CommunityPhotoPicker } from './CommunityPhotos';
 import { PrototypePageHeading, PrototypePanel } from './PrototypeResearchPanels';
 import ResearchDialog from './ResearchDialog';
 import UartLogCaptureFields from './UartLogCaptureFields';
@@ -150,7 +152,10 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
 
   async function save(event: FormEvent<HTMLFormElement>, action: 'case' | 'record') {
     event.preventDefault();
-    const { socTemperatureC, ambientTemperatureC, uartBatch, ...values } = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const form = new FormData(event.currentTarget);
+    const photos = formPhotos(form);
+    form.delete('photo');
+    const { socTemperatureC, ambientTemperatureC, uartBatch, ...values } = Object.fromEntries(form);
     if (!values.relatedId) values.relation = '';
     setWorking(true);
     setSaveError('');
@@ -165,13 +170,13 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
       if (draft === 'log' && action === 'record' && typeof uartBatch === 'string') {
         const records = JSON.parse(uartBatch);
         if (!records.length) throw new Error('Select at least one UART record to submit.');
-        const batch = { caseId: selected, records, notes: values.notes, source: values.source,
+        const batch = { caseId: selected, records, notes: values.notes,
           relatedId: values.relatedId, relation: values.relation };
         const key = JSON.stringify(batch);
         if (uartSubmission.current?.key !== key) uartSubmission.current = { key, id: crypto.randomUUID() };
         payload = { action: 'uart-batch', requestId: uartSubmission.current.id, ...batch };
       }
-      const result = await request<{ id: string; count?: number; status: 'pending' }>('', payload);
+      const result = await submitWithPhotos<{ id: string; count?: number; status: 'pending' }>(payload, photos);
       uartSubmission.current = undefined;
       if (action === 'case') setCreating(false);
       else setDraft(null);
@@ -287,6 +292,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
         <PrototypePanel title="Case overview">
           <h3 className="subhead">Symptoms</h3><p className="pretext">{current.case.symptoms || 'Not recorded'}</p>
           <h3 className="subhead">Board / component notes</h3><p className="pretext">{current.case.boardNotes || 'Not recorded'}</p>
+          <CommunityPhotoGallery photoIds={current.photoIds}/>
           <small className="footnote">Recorded {new Date(current.case.createdAt).toLocaleString()}</small>
         </PrototypePanel>
         <PrototypePanel title="Current diagnosis" action={canContribute && <button type="button" className="btn primary"
@@ -313,7 +319,7 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           </p>}
           {draft !== 'log' && <label>Title <input name="title" required maxLength={160}/></label>}
           {draft === 'log' && <UartLogCaptureFields/>}
-          <label>Observations or results <textarea name="notes" rows={4} required={draft !== 'log' && (draft !== 'measurement' || !readings.length)}
+          <label>Observations or results <textarea name="notes" rows={4}
             maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
           {draft === 'measurement' && <MeasurementFields readings={readings} onChange={setReadings}/>}
           {(draft === 'repair' || draft === 'validation') && <>
@@ -330,11 +336,11 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
               <label>Error code <input name="code" maxLength={10} placeholder="80810001"/></label>
               <label>PSQ step <input name="sequence" maxLength={6} placeholder="2039"/></label>
             </>}
-            <label>GitHub Markdown evidence <input name="source" type="url" maxLength={640} placeholder="https://github.com/owner/repo/blob/main/docs/evidence.md"/></label>
             {!!current.records.length && <><label>Related record <select name="relatedId"><option value="">None</option>
               {current.records.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
               <label>Relationship <select name="relation"><option value="supports">Supports</option><option value="contradicts">Contradicts</option></select></label></>}
           </div>
+          {draft !== 'log' && <CommunityPhotoPicker/>}
           <div className="button-row">
             <button className="button primary" type="submit" disabled={working}>Submit for review</button>
             <button className="button" type="button" disabled={working} onClick={() => setDraft(null)}>Cancel</button>
@@ -357,11 +363,12 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
           </div>}
           <ReportedReadings readings={item.measurements ?? []}/>
           {item.notes && <p className="community-notes">{item.notes}</p>}
+          <CommunityPhotoGallery photoIds={item.photoIds}/>
           {item.verification && <p className="community-notes"><strong>Test conditions</strong><br/>{item.verification}</p>}
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}
             {item.sequence && <button className="button" type="button" onClick={() => onSequence(item.sequence)}>PSQ <code>{item.sequence}</code></button>}
-            {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
+            {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">Original source <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
             {canContribute && item.kind === 'repair' && <button className="button" type="button" disabled={working}
@@ -401,7 +408,6 @@ export default function CommunityResearch({ section, caseId, recordId, openCase,
       </PrototypePanel>}
       <div className="line wrap">
         <a className="btn" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
-        {current.case.evidence && <a className="btn" href={current.case.evidence} target="_blank" rel="noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
         {current.case.board && <button className="btn" type="button" onClick={() => onBoard(current.case.board)}>Look up board mappings</button>}
       </div>
     </>}
@@ -425,7 +431,7 @@ function ComparedRecord({ consoleCase, record }: { consoleCase: CommunityCase; r
       new Date(record.createdAt).toLocaleDateString()].filter(Boolean).join(' · ')}</small>
     <code>{[record.code, record.sequence && `PSQ ${record.sequence}`].filter(Boolean).join(' · ')}</code>
     {!!record.superseded && <span className="research-kind">Superseded</span>}
-    {record.source && <a href={record.source} className="text-button" target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={14}/></a>}
+    {record.source && <a href={record.source} className="text-button" target="_blank" rel="noopener noreferrer">Original source <ArrowUpRight size={14}/></a>}
   </article>;
 }
 

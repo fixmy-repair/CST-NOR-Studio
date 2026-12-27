@@ -116,7 +116,7 @@ export default function PublicRepairOutcomes({ initialCode, initialSequence, ini
               <code>{[record.diagnostic.code, record.diagnostic.sequence && `PSQ ${record.diagnostic.sequence}`].filter(Boolean).join(' · ')}</code>
             </button>}
             {record.source && <a className="button" href={record.source} target="_blank" rel="noopener noreferrer">
-              GitHub evidence <ArrowUpRight size={15}/>
+              Original source <ArrowUpRight size={15}/>
             </a>}
           </div>
         </article>)}

@@ -1552,3 +1552,37 @@
 .research-prototype .uart-batch-records legend { padding: 0 5px; font-weight: 650; }
 .research-prototype .uart-batch-options { max-block-size: 16rem; overflow-y: auto; margin-top: 8px; }
 .research-prototype .uart-batch-options label { padding: 7px 4px; }
+
+.research-prototype .community-photo-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 9px;
+}
+.research-prototype .community-photo-picker legend {
+  padding: 0 0 7px;
+  font-weight: 650;
+}
+.research-prototype .community-picked-photo {
+  overflow-wrap: anywhere;
+}
+.research-prototype .community-photo-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  margin-block: 10px;
+}
+.research-prototype .community-photo-gallery img {
+  display: block;
+  width: 100%;
+  max-height: 270px;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.research-prototype .community-photo-gallery label {
+  margin-top: 5px;
+}

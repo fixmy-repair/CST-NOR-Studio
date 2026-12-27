@@ -1,4 +1,4 @@
-import { communityPath } from './community/contract';
+import { communityPath, communityPhotoPath } from './community/contract';
 import { communityRequest, type CommunityEnvironment } from './community/worker';
 
 const release = {
@@ -40,7 +40,7 @@ const downloadBase = '/companion/download/';
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === communityPath) return communityRequest(request, env);
+    if (url.pathname === communityPath || url.pathname.startsWith(communityPhotoPath)) return communityRequest(request, env);
     if (url.pathname === '/companion/releases.json') {
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       const downloads = release.downloads.map(({ filename, ...item }) => ({ ...item, url: `${downloadBase}${filename}` }));

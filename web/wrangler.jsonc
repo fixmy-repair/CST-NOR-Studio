@@ -8,7 +8,8 @@
     "run_worker_first": [
       "/companion/releases.json",
       "/companion/download/*",
-      "/__cst/community"
+      "/__cst/community",
+      "/__cst/community/photo/*"
     ],
     "not_found_handling": "single-page-application"
   },
@@ -16,6 +17,10 @@
     {
       "binding": "COMPANION_RELEASES",
       "bucket_name": "cst-nor-studio-local"
+    },
+    {
+      "binding": "COMMUNITY_PHOTOS",
+      "bucket_name": "cst-nor-studio-case-photos-local"
     }
   ],
   "d1_databases": [

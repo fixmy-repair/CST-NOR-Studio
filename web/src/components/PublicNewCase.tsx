@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { communityCaseStatuses } from '../community/contract';
 import type { CaseTemplate } from '../research/case-templates';
 import ResearchDialog from './ResearchDialog';
+import { CommunityPhotoPicker } from './CommunityPhotos';
 
 export function PublicNewCaseFields({ template = null, templates }: {
   template?: CaseTemplate | null;
@@ -35,7 +36,6 @@ export function PublicNewCaseFields({ template = null, templates }: {
     <label className="field wide"><span>Board / component notes</span><textarea name="boardNotes" rows={4} maxLength={2500}
       placeholder="NOR, VRM, PMIC, flash controller and board-specific context"
       value={boardNotes} onChange={event => setBoardNotes(event.currentTarget.value)}/></label>
-    <label className="field wide"><span>GitHub Markdown evidence</span><input name="source" type="url" maxLength={640} placeholder="Optional GitHub Markdown link"/></label>
   </div>;
 }
 
@@ -50,6 +50,7 @@ export default function PublicNewCase({ template, templates, busy, error, onClos
   return <ResearchDialog title="New research case" busy={busy} onClose={onClose}>
     <form className="research-case-form" onSubmit={onSubmit}>
       <PublicNewCaseFields template={template} templates={templates}/>
+      <CommunityPhotoPicker/>
       <p className="muted">Cases appear after review. Leave out serial numbers, MAC addresses, and customer details.</p>
       {error && <p className="research-alert" role="alert">{error}</p>}
       <div className="dialog-actions">

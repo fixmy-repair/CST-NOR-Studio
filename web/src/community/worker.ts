@@ -1,5 +1,5 @@
 import {
-  codeRange, communityCaseStatuses, communityId, communityPageSize, comparisonModes, recordedBoard, recordedCode,
+  codeRange, communityCaseStatuses, communityId, communityPageSize, communityPhotoPath, comparisonModes, recordedBoard, recordedCode,
   recordedSequence, recordKinds, repairResults, communityUartBatchLimit, type CommunityCase, type CommunityCaseMatchPage, type CommunityComparison, type CommunityEvidenceHit, type ComparisonMode,
   type CommunityMeasurementHit, type CommunityRecord, type CommunityRepairHit, type MeasurementReading,
 } from './contract';
@@ -9,6 +9,7 @@ import { benchRecordLimit, readBenchCase, type StoredBenchRecord } from '../rese
 import { CommunityError, field, response, type CommunityEnvironment, type CommunitySession } from './http';
 import { accountAction, accountStatus, requireContributor } from './auth';
 import { changeComment, commentsPage, communitySitekey, dismissReport, fileReport, moderate, moderationQueue, removeCase, submitComment } from './moderation';
+import { discardUnpublishedPhotos, readCommunityPhoto, readPhotoSubmission, storeSubmissionPhotos } from './photos';
 export type { CommunityEnvironment } from './http';
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
@@ -136,13 +137,15 @@ async function uartSubmissionId(key: string) {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-4${hex.slice(13,16)}-8${hex.slice(17,20)}-${hex.slice(20)}`;
 }
 
-async function queueUartCase(db: CommunitySession, data: Record<string, unknown>, time: string, contributor: string) {
+async function queueUartCase(db: CommunitySession, data: Record<string, unknown>, time: string, contributor: string,
+  env: CommunityEnvironment, files: File[]) {
   const id = field(data, 'requestId', 36, true);
   if (!communityId.test(id)) throw new CommunityError('Check the UART case submission.');
   const metadata = caseFields(data);
   const records = await Promise.all(uartDiagnostics(data).map(async (record, index) =>
     ({ id: await uartSubmissionId(`new-case/${id}/${index}`), ...record })));
-  const payload = JSON.stringify({ ...metadata, uartRecords: records });
+  const photoIds = await storeSubmissionPhotos(env, id, files);
+  const payload = JSON.stringify({ ...metadata, uartRecords: records, ...(photoIds.length ? { photoIds } : {}) });
   await db.prepare(`INSERT INTO community_submissions(id,action,payload,created_at,contributor_id) VALUES (?,'case',?,?,?)
     ON CONFLICT(id) DO NOTHING`).bind(id, payload, time, contributor).run();
   const saved = await db.prepare(`SELECT id FROM community_submissions WHERE id=? AND action='case' AND payload=? AND contributor_id=?`)
@@ -450,7 +453,8 @@ async function compareEvidence(db: CommunitySession, left: string, right: string
 }
 
 export async function communityRequest(request: Request, env: CommunityEnvironment) {
-  const { searchParams, origin } = new URL(request.url);
+  const url = new URL(request.url);
+  const { searchParams, origin } = url;
   if (request.method !== 'GET' && request.method !== 'POST') {
     return response({ error: 'Expected GET or POST.' }, 405, { Allow: 'GET, POST' });
   }
@@ -461,6 +465,10 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
   const db = env.COMMUNITY_DB.withSession('first-primary');
   const voter = voterCookie(request);
   try {
+    if (url.pathname.startsWith(communityPhotoPath)) {
+      if (request.method !== 'GET') return response({ error: 'Expected GET.' }, 405, { Allow: 'GET' });
+      return await readCommunityPhoto(request, url, db, env);
+    }
     if (request.method === 'GET') {
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
@@ -504,6 +512,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
             r.soc_temperature_c AS socTemperatureC, r.ambient_temperature_c AS ambientTemperatureC,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt, ${superseded} AS superseded,
             r.repair_result AS result, r.verification, r.measurements, validated.id AS validatesRepair, validated.title AS validatesTitle,
+            (SELECT json_group_array(id ORDER BY position) FROM community_photo_publications WHERE record_id=r.id) AS photos,
             (SELECT json_group_array(json_object('id', item.id, 'title', item.title, 'result', item.repair_result))
               FROM (SELECT v.id, v.title, v.repair_result FROM community_records v
                 WHERE v.validates_repair = r.id AND v.hidden = 0
@@ -525,17 +534,19 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
           LEFT JOIN community_records validated ON validated.id = r.validates_repair AND validated.hidden = 0
           WHERE r.case_id = ? AND r.hidden = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
         `).bind(voter, id, pageSize + 1, offset)
-          .all<Omit<CommunityRecord, 'archiveLinks' | 'validations' | 'measurements'> & { linked: string; tests: string; measurements: string }>();
+          .all<Omit<CommunityRecord, 'archiveLinks' | 'validations' | 'measurements'> & { linked: string; tests: string; measurements: string; photos: string }>();
         const diagnosis = await db.prepare(`
           SELECT r.title, r.notes FROM community_records r WHERE r.case_id = ? AND r.kind = 'diagnosis' AND r.hidden = 0
             AND NOT ${superseded}
           ORDER BY r.created_at DESC, r.id DESC LIMIT 1
         `).bind(id).first();
-        const records = results.slice(0, pageSize).map(({ linked, tests, measurements, ...record }) => ({
-          ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests), measurements: JSON.parse(measurements),
+        const records = results.slice(0, pageSize).map(({ linked, tests, measurements, photos, ...record }) => ({
+          ...record, archiveLinks: JSON.parse(linked), validations: JSON.parse(tests), measurements: JSON.parse(measurements), photoIds: JSON.parse(photos),
         }));
+        const casePhotos = await db.prepare('SELECT id FROM community_photo_publications WHERE case_id=? AND record_id IS NULL ORDER BY position')
+          .bind(id).all<{ id: string }>();
         return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord,
-          reportSitekey: communitySitekey(env, request) });
+          photoIds: casePhotos.results.map(photo => photo.id), reportSitekey: communitySitekey(env, request) });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120).toLowerCase();
       const caseView = searchParams.get('view') === 'cases';
@@ -570,30 +581,34 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       return response({ cases, counts, matching, more: results.length > pageSize, ...extras });
     }
 
-    const data = await readInput(request);
-    const action = field(data, 'action', 16, true);
     const client = request.headers.get('CF-Connecting-IP') ?? 'loopback';
     if (!env.COMMUNITY_LIMIT) throw new CommunityError('Submissions are unavailable.', 503);
     if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
       return response({ error: 'Too many submissions. Try again in a minute.' }, 429, { 'Retry-After': '60' });
     }
+    const multipart = /^multipart\/form-data\b/i.test(request.headers.get('Content-Type') ?? '');
+    const uploader = multipart ? await requireContributor(request, db) : null;
+    const { data, photos } = multipart ? await readPhotoSubmission(request) : { data: await readInput(request), photos: [] };
+    const action = field(data, 'action', 16, true);
+    if (multipart && !['case', 'record', 'uart-case'].includes(action)) throw new CommunityError('Photos can be attached to cases and research records.');
     if (['sign-in','sign-up','sign-out','owner-verify'].includes(action)) return await accountAction(request, db, env, action, data);
     if (action === 'comment') return await submitComment(request, db, env, data);
     if (action === 'edit-comment' || action === 'remove-comment') return await changeComment(request, db, data, action === 'remove-comment');
     if (action === 'remove-case') return await removeCase(request, db, data);
     if (action === 'report') return await fileReport(request, db, env, data);
     if (action === 'dismiss-report') return await dismissReport(request, db, data);
-    if (action === 'moderate') return await moderate(request, db, data);
+    if (action === 'moderate') return await moderate(request, db, env, data);
     if (!['case','record','uart-batch','uart-case','vote'].includes(action)) throw new CommunityError('Unknown submission.');
-    const contributor = action === 'vote' ? '' : (await requireContributor(request, db)).id;
+    const contributor = action === 'vote' ? '' : (uploader ?? await requireContributor(request, db)).id;
     const id = crypto.randomUUID();
     const time = new Date().toISOString();
     if (action === 'uart-batch') return await queueUartBatch(db, data, time, contributor);
-    if (action === 'uart-case') return await queueUartCase(db, data, time, contributor);
+    if (action === 'uart-case') return await queueUartCase(db, data, time, contributor, env, photos);
     if (action === 'case') {
       const payload = caseFields(data);
+      const photoIds = await storeSubmissionPhotos(env, id, photos);
       await db.prepare("INSERT INTO community_submissions(id,action,payload,created_at,contributor_id) VALUES (?,'case',?,?,?)")
-        .bind(id, JSON.stringify(payload), time, contributor).run();
+        .bind(id, JSON.stringify({ ...payload, ...(photoIds.length ? { photoIds } : {}) }), time, contributor).run();
       return response({ id, status: 'pending' }, 202);
     }
     if (action === 'record') {
@@ -615,17 +630,21 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       const measurements = measurementReadings(data, kind);
       const hasUartDetails = kind === 'log' && (recordedCode(code) || (sequence && sequence !== 'FFFF')
         || socTemperatureC !== undefined || ambientTemperatureC !== undefined);
-      const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length && !hasUartDetails),
+      const payload = { kind, title: field(data, 'title', 160, true), notes: field(data, 'notes', 3500, !measurements.length && !hasUartDetails && !photos.length),
         ...diagnostic, source: markdownSource(field(data, 'source', 640)), relatedId, relation,
         result: outcome, verification, repairId: repair || null, measurements };
+      const photoIds = await storeSubmissionPhotos(env, id, photos);
       const result = await db.prepare(`
         INSERT INTO community_submissions(id,action,case_id,payload,created_at,contributor_id)
         SELECT ?,'record',c.id,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0 AND r.kind='repair'))
-      `).bind(id, JSON.stringify(payload), time, contributor,
+      `).bind(id, JSON.stringify({ ...payload, ...(photoIds.length ? { photoIds } : {}) }), time, contributor,
         caseId, relatedId || null, relatedId || null, repair || null, repair || null).run();
-      if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
+      if (!result.meta.changes) {
+        await discardUnpublishedPhotos(env, photoIds);
+        throw new CommunityError('The case or related record is unavailable.', 404);
+      }
       return response({ id, status: 'pending' }, 202);
     }
 

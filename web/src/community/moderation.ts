@@ -1,10 +1,10 @@
 import { communityCaseStatuses, communityId, communityPageSize, communityReportReasons, recordedBoard, recordedCode, recordedSequence } from './contract';
 import { CommunityError, field, response, type CommunityEnvironment, type CommunitySession } from './http';
 import { communitySession, requireOwner } from './auth';
+import { discardUnpublishedPhotos } from './photos';
 import { validateMeasurementReadings } from '../research/measurement';
 
 const privateText = /chatgpt\.(?:com|site)|chat\.openai\.com|\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b(?:serial number|s\/n|console id)\s*[:=]\s*\w{6,}|\/Users\/|[A-Za-z]:\\Users\\/i;
-const evidenceUrl = /^https:\/\/github\.com\/fixmy-repair\/CST-NOR-Studio\/blob\/([a-f0-9]{40})\/(docs\/evidence\/[\w.-]+\.md)(?:#[-\w]+)?$/;
 
 function publicText(value: string) {
   if (privateText.test(value)) throw new CommunityError('Remove private links, identifiers, or contact details before publication.');
@@ -180,43 +180,15 @@ export async function moderationQueue(request: Request, db: CommunitySession) {
   return { signups: members.results, submissions: submissions.results.map(item => ({ ...item, payload: JSON.parse(item.payload) })), reports: reports.results };
 }
 
-async function verifyEvidence(source: string) {
-  const match = evidenceUrl.exec(source);
-  if (!match) throw new CommunityError('Use a commit-pinned Markdown link in the CST-NOR-Studio evidence folder.');
-  const result = await fetch(`https://raw.githubusercontent.com/fixmy-repair/CST-NOR-Studio/${match[1]}/${match[2]}`, {
-    redirect: 'error', signal: AbortSignal.timeout(10000),
-  }).catch(() => null);
-  if (!result?.ok || !result.body) throw new CommunityError('The GitHub evidence could not be verified.');
-  const reader = result.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let length = 0;
-  let text = '';
-  try {
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.length;
-      if (length > 131072) throw new CommunityError('The GitHub evidence file is too large.');
-      text += decoder.decode(part.value, { stream: true });
-    }
-    if (!(text += decoder.decode()).trim()) throw new CommunityError('The GitHub evidence file is empty.');
-  } catch (error) {
-    if (error instanceof CommunityError) throw error;
-    throw new CommunityError('The GitHub evidence could not be read as UTF-8 Markdown.');
-  } finally { await reader.cancel().catch(() => {}); }
-  publicText(text);
-}
-
 const optionalTemperature = (value: unknown) => typeof value === 'number' && value >= -273.15 && value <= 255.99 ? value : undefined;
 type PendingSubmission = { id: string; action: 'case' | 'record'; case_id: string | null; created_at: string; payload: string };
 
-async function reviewedPublication(submission: PendingSubmission, data: Record<string, unknown>) {
+function reviewedPublication(submission: PendingSubmission, data: Record<string, unknown>, photoIds: string[]) {
   const initial = JSON.parse(submission.payload);
   const forCase = submission.action === 'case';
   const kind = initial.kind ?? 'evidence';
   const caseId = forCase ? submission.id : submission.case_id;
   const title = field(data, 'title', 160, true);
-  const source = field(data, 'source', 640, true);
   const notes = field(data, 'notes', forCase ? 2500 : 3500, forCase);
   const verification = field(data, 'verification', 1500, kind === 'validation');
   if (verification && kind !== 'validation' && kind !== 'repair') throw new CommunityError('Verification belongs to a repair or validation.');
@@ -227,8 +199,8 @@ async function reviewedPublication(submission: PendingSubmission, data: Record<s
   })();
   const hasDiagnostic = kind === 'log' && (initial.code || initial.sequence ||
     optionalTemperature(initial.socTemperatureC) !== undefined || optionalTemperature(initial.ambientTemperatureC) !== undefined);
-  if (!notes && !measurements.length && !hasDiagnostic && !verification) throw new CommunityError('Add the reviewed observations.');
-  const base = { caseId, classification: 'Community reported', source, createdAt: submission.created_at };
+  if (!notes && !photoIds.length && !measurements.length && !hasDiagnostic && !verification) throw new CommunityError('Add the reviewed observations.');
+  const base = { caseId, classification: 'Community reported', source: '', createdAt: submission.created_at };
   const records = [{
     ...base, id: forCase ? crypto.randomUUID() : submission.id, kind: kind === 'validation' ? 'evidence' : kind,
     title, notes, code: initial.code ?? '', sequence: initial.sequence ?? '', result: initial.result || undefined,
@@ -256,13 +228,12 @@ async function reviewedPublication(submission: PendingSubmission, data: Record<s
     }
   }
   const links = kind === 'validation' ? [{ recordId: submission.id, targetId: initial.repairId, relation: 'related' }] : [];
-  const document = JSON.stringify({ cases, records, links });
+  const document = JSON.stringify({ cases, records, links, photoIds });
   publicText(document);
-  await verifyEvidence(source);
   return document;
 }
 
-export async function moderate(request: Request, db: CommunitySession, data: Record<string, unknown>) {
+export async function moderate(request: Request, db: CommunitySession, env: CommunityEnvironment, data: Record<string, unknown>) {
   const owner = await requireOwner(request, db);
   const id = field(data, 'id', 36, true);
   const kind = field(data, 'kind', 16, true);
@@ -278,11 +249,18 @@ export async function moderate(request: Request, db: CommunitySession, data: Rec
   } else if (kind === 'submission') {
     const submission = await db.prepare('SELECT * FROM community_submissions WHERE id=?').bind(id).first<PendingSubmission>();
     if (!submission) throw new CommunityError('Submission not found.', 404);
-    const payload = decision === 'approve' ? await reviewedPublication(submission, data) : null;
+    const originalPhotos = (JSON.parse(submission.payload).photoIds ?? []) as string[];
+    const photoIds = decision === 'approve' ? data.photoIds ?? [] : [];
+    if (!Array.isArray(photoIds) || new Set(photoIds).size !== photoIds.length ||
+      photoIds.some(value => typeof value !== 'string' || !originalPhotos.includes(value))) {
+      throw new CommunityError('Choose photos from this submission.');
+    }
+    const payload = decision === 'approve' ? reviewedPublication(submission, data, photoIds) : null;
     const publication = payload ? await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
       .then(value => Array.from(new Uint8Array(value), b => b.toString(16).padStart(2,'0')).join('')) : null;
     changes = (await db.prepare(`INSERT INTO community_submission_decisions(submission_id,decision,publication,payload)
       VALUES (?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`).bind(id,decision,publication,payload).run()).meta.changes;
+    if (changes) await discardUnpublishedPhotos(env, originalPhotos.filter(photo => !photoIds.includes(photo)));
   } else throw new CommunityError('Unknown review type.');
   if (!changes) throw new CommunityError('This item is already reviewed or unavailable.', 409);
   return response({ decision, reviewer: owner.username });
