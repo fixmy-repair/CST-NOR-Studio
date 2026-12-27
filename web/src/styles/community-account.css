@@ -6,7 +6,6 @@
 .community-sign-in form,.community-review-form { display: grid; gap: 12px; }
 .community-account fieldset { border: 0; padding: 0; margin: 0; }
 .community-account .account-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 15px; }
-.community-account .setup-key { display: block; overflow-wrap: anywhere; padding: 12px; background: var(--tint); border-radius: 6px; }
 .community-account .queue-item { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .community-account .queue-item:last-child { border-bottom: 0; }
 .community-account .queue-item summary { cursor: pointer; }

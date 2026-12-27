@@ -132,24 +132,17 @@ function OwnerDashboard() {
 export default function CommunityAccount() {
   const [account, setAccount] = useState<AccountStatus>();
   const [mode, setMode] = useState<'signin'|'signup'>('signin');
-  const [ownerSetup, setOwnerSetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const query = new URLSearchParams(location.search);
     if (query.get('mode') === 'signup') setMode('signup');
-    if (query.has('setup')) setOwnerSetup(true);
     void fetchCommunity<AccountStatus>('?view=account').then(setAccount).catch(() => setError('The account service is unavailable.'));
   }, []);
 
   async function send(action: string, event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    const data = event ? formFields(event) : {};
-    if (action === 'owner-enroll' && data.newPassword !== data.confirmPassword) {
-      setError('The passwords do not match.');
-      return;
-    }
-    const { confirmPassword: _confirm, ...fields } = data;
+    const fields = event ? formFields(event) : {};
     setBusy(true);
     setError('');
     try {
@@ -173,31 +166,15 @@ export default function CommunityAccount() {
         <a href="/#research">Keep browsing Research Studio</a></div>
     </section>}
     {account?.stage === 'anonymous' && <section className="panel community-sign-in"><div className="section-head">
-      <h1>{mode === 'signup' ? 'Apply to contribute' : 'Sign in'}</h1></div>
+      <h1>{mode === 'signup' ? 'Sign up' : 'Sign in'}</h1></div>
       <form onSubmit={event => void send(mode === 'signup' ? 'sign-up' : 'sign-in',event)}>
         <label className="field"><span>Username</span><input name="username" autoComplete="username" required maxLength={32}/></label>
         <label className="field"><span>Password</span><input type="password" name="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
           required minLength={mode === 'signup' ? 15 : undefined} maxLength={128}/></label>
         {mode === 'signup' && <label className="field"><span>What would you like to contribute?</span><textarea name="application" maxLength={1000} rows={4} required/></label>}
-        {mode === 'signin' && ownerSetup && <label className="field"><span>Private owner setup code</span><input name="setupCode" type="password" autoComplete="off" required maxLength={120}/></label>}
-        <button className="btn primary" disabled={busy}>{mode === 'signup' ? 'Submit application' : 'Sign in'}</button>
-      </form>
-      <div className="account-links">
-        <button type="button" className="btn" onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setError(''); }}>
-          {mode === 'signup' ? 'Back to sign in' : 'Apply to contribute'}</button>
-        {mode === 'signin' && !ownerSetup && <button type="button" className="btn" onClick={() => setOwnerSetup(true)}>First-time owner setup</button>}
-      </div>
-    </section>}
-    {account?.stage === 'enroll' && <section className="panel community-sign-in">
-      <div className="section-head"><h1>Secure the owner account</h1></div>
-      <p>Add a time-based account for CST Research Studio in your authenticator app using this setup key.</p>
-      <code className="setup-key">{account.setupKey}</code>
-      {account.setupUri && <p className="account-links"><a href={account.setupUri}>Open authenticator app</a></p>}
-      <form onSubmit={event => void send('owner-enroll',event)}>
-        <label className="field"><span>New password</span><input name="newPassword" type="password" autoComplete="new-password" minLength={15} maxLength={128} required/></label>
-        <label className="field"><span>Confirm new password</span><input name="confirmPassword" type="password" autoComplete="new-password" minLength={15} maxLength={128} required/></label>
-        <label className="field"><span>Authenticator code</span><input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/></label>
-        <button className="btn primary" disabled={busy}>Save password and enable 2FA</button>
+        <button type="submit" className="btn primary" disabled={busy}>{mode === 'signup' ? 'Submit application' : 'Sign in'}</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setError(''); }}>
+          {mode === 'signup' ? 'Back to sign in' : 'Sign up'}</button>
       </form>
     </section>}
     {account?.stage === 'verify' && <section className="panel community-sign-in"><div className="section-head"><h1>Verify owner sign-in</h1></div>

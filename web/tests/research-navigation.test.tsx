@@ -39,7 +39,7 @@ it('opens Research on Overview and preserves the direct error lookup workflow', 
   const overview = renderToStaticMarkup(<PublicResearch initialCode="" onDiagnostic={onDiagnostic}/>);
   expect(overview).toContain('aria-current="page"');
   expect(overview).toContain('Research toolkit');
-  expect(overview).toContain('Contributor sign-in');
+  expect(overview).toContain('>Sign in</a>');
   expect(overview).toContain('GitHub evidence');
   expect(overview).not.toContain('Find a code or research topic');
   const lookup = renderToStaticMarkup(<PublicResearch initialCode="80871055" onDiagnostic={onDiagnostic}/>);

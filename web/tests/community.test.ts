@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createHash, createHmac, pbkdf2Sync } from 'node:crypto';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -31,8 +31,6 @@ beforeEach(() => {
   allowed = true;
   env = {
     CST_AUTH_KEY: Buffer.alloc(32, 1).toString('base64'),
-    CST_OWNER_TEMP_PASSWORD: 'fixture-temporary-password',
-    CST_OWNER_SETUP_CODE: 'fixture-private-setup-code',
     CST_TURNSTILE_HOSTNAME: 'localhost',
     CST_TURNSTILE_SITEKEY: 'fixture-sitekey',
     CST_TURNSTILE_SECRET: 'fixture-secret',
@@ -651,29 +649,35 @@ it('requires contributor approval and limits moderation to the enrolled owner', 
   expect((await submit(draft, { Cookie: active.headers.get('Set-Cookie')!.split(';')[0] })).status).toBe(202);
 });
 
-it('requires the private setup code, a new password and a fresh owner authenticator code', async () => {
-  const setup = { action: 'sign-in', username: 'fixmy', password: env.CST_OWNER_TEMP_PASSWORD };
-  expect((await submit(setup, { Cookie: '' })).status).toBe(401);
-  const enrollment = await submit({ ...setup, setupCode: env.CST_OWNER_SETUP_CODE }, { Cookie: '' });
-  expect(enrollment.status).toBe(200);
-  const cookie = enrollment.headers.get('Set-Cookie')!.split(';')[0];
-  expect(enrollment.headers.get('Set-Cookie')).toMatch(/Secure; HttpOnly; SameSite=Strict/);
-  expect((await get('?view=moderation', cookie)).status).toBe(403);
-  const account = await (await get('?view=account', cookie)).json();
-  expect(account).toMatchObject({ role: 'owner', stage: 'enroll' });
-  const code = new TOTP({ secret: Secret.fromBase32(account.setupKey) }).generate();
-  expect((await submit({ action: 'owner-enroll', newPassword: 'short', code }, { Cookie: cookie })).status).toBe(400);
+it('rejects retired setup and requires a fresh code for the enrolled owner', async () => {
   const password = 'synthetic owner passphrase';
-  const enrolled = await submit({ action: 'owner-enroll', newPassword: password, code }, { Cookie: cookie });
-  expect(enrolled.status).toBe(200);
-  expect((await get('?view=moderation', enrolled.headers.get('Set-Cookie')!.split(';')[0])).status).toBe(200);
-  expect((await get('?view=moderation', cookie)).status).toBe(403);
-  expect((await submit({ ...setup, setupCode: env.CST_OWNER_SETUP_CODE }, { Cookie: '' })).status).toBe(401);
-  const signin = await submit({ ...setup, password }, { Cookie: '' });
+  const seed = new Secret({ size: 20 });
+  const ownerId = crypto.randomUUID();
+  const key = Buffer.from(env.CST_AUTH_KEY!, 'base64');
+  const salt = Buffer.alloc(16, 2);
+  const pepper = createHmac('sha256', key).update('cst-password-v1').digest();
+  const input = createHmac('sha256', pepper).update(password).digest();
+  const hash = pbkdf2Sync(input, salt, 100_000, 32, 'sha256');
+  const nonce = Buffer.alloc(12, 3);
+  const cipher = createCipheriv('aes-256-gcm', createHmac('sha256', key).update('cst-totp-v1').digest(), nonce);
+  cipher.setAAD(Buffer.from(ownerId));
+  const encrypted = Buffer.concat([cipher.update(seed.base32), cipher.final(), cipher.getAuthTag()]);
+  sqlite.prepare("INSERT INTO community_members(id,username,role,status,password_hash,totp_cipher,created_at) VALUES (?,'fixmy','owner','approved',?,?,?)")
+    .run(ownerId, salt.toString('base64') + '.' + hash.toString('base64'),
+      nonce.toString('base64') + '.' + encrypted.toString('base64'), new Date().toISOString());
+  expect((await submit({ action: 'owner-enroll' }, { Cookie: '' })).status).toBe(400);
+  const credentials = { action: 'sign-in', username: 'fixmy', password };
+  const signin = await submit(credentials, { Cookie: '' });
   expect(await signin.json()).toEqual({ stage: 'verify' });
+  expect(signin.headers.get('Set-Cookie')).toMatch(/Secure; HttpOnly; SameSite=Strict/);
   const challenge = signin.headers.get('Set-Cookie')!.split(';')[0];
   expect((await get('?view=moderation', challenge)).status).toBe(403);
-  expect((await submit({ action: 'owner-verify', code }, { Cookie: challenge })).status).toBe(401);
+  const code = new TOTP({ secret: seed }).generate();
+  const verified = await submit({ action: 'owner-verify', code }, { Cookie: challenge });
+  expect(verified.status).toBe(200);
+  expect((await get('?view=moderation', verified.headers.get('Set-Cookie')!.split(';')[0])).status).toBe(200);
+  const second = await submit(credentials, { Cookie: '' });
+  expect((await submit({ action: 'owner-verify', code }, { Cookie: second.headers.get('Set-Cookie')!.split(';')[0] })).status).toBe(401);
 });
 
 it('validates anonymous comment tokens and publishes only moderated comment and case text', async () => {

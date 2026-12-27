@@ -9,8 +9,6 @@ export interface CommunitySession { prepare(sql: string): Statement }
 
 export interface CommunityEnvironment {
   CST_AUTH_KEY?: string;
-  CST_OWNER_SETUP_CODE?: string;
-  CST_OWNER_TEMP_PASSWORD?: string;
   CST_TURNSTILE_SITEKEY?: string;
   CST_TURNSTILE_SECRET?: string;
   CST_TURNSTILE_HOSTNAME?: string;

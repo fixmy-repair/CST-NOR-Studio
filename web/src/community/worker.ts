@@ -464,7 +464,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     if (request.method === 'GET') {
       let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
-      if (searchParams.get('view') === 'account') return response(await accountStatus(request, db, env));
+      if (searchParams.get('view') === 'account') return response(await accountStatus(request, db));
       if (searchParams.get('view') === 'moderation') return response(await moderationQueue(request, db));
       if (searchParams.get('view') === 'comments') return response(await commentsPage(request, db, env, searchParams.get('case') ?? '', offset));
       if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
@@ -576,7 +576,7 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     if (!(await env.COMMUNITY_LIMIT.limit({ key: client })).success) {
       return response({ error: 'Too many submissions. Try again in a minute.' }, 429, { 'Retry-After': '60' });
     }
-    if (['sign-in','sign-up','sign-out','owner-verify','owner-enroll'].includes(action)) return await accountAction(request, db, env, action, data);
+    if (['sign-in','sign-up','sign-out','owner-verify'].includes(action)) return await accountAction(request, db, env, action, data);
     if (action === 'comment') return await submitComment(request, db, env, data);
     if (action === 'moderate') return await moderate(request, db, data);
     if (!['case','record','uart-batch','uart-case','vote'].includes(action)) throw new CommunityError('Unknown submission.');
