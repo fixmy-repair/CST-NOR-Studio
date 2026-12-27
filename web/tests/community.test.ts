@@ -10,7 +10,9 @@ let allowed: boolean;
 
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(new URL('../migrations/community/0001_community.sql', import.meta.url), 'utf8'));
+  for (const migration of ['0001_community.sql', '0002_reviewed_cases.sql']) {
+    sqlite.exec(readFileSync(new URL(`../migrations/community/${migration}`, import.meta.url), 'utf8'));
+  }
   allowed = true;
   env = {
     COMMUNITY_LIMIT: { limit: async () => ({ success: allowed }) },
@@ -41,7 +43,7 @@ it('accepts account-free public cases, links Markdown evidence, and counts a rep
   const { id: caseId } = await submission.json();
   const markdown = 'https://github.com/fixmy-repair/CST-NOR-Studio/blob/main/docs/evidence/808710xx.md';
   const evidence = await post({ action: 'record', caseId, kind: 'evidence', title: 'Captured diagnostic', notes: 'Logged again on cold start.',
-    code: '0x80871055', source: markdown });
+    code: '0x80871055', sequence: '0x204a', source: markdown });
   expect(evidence.status).toBe(201);
   const { id: relatedId } = await evidence.json();
   const repair = await post({ action: 'record', caseId, kind: 'repair', title: 'Verified test fixture', notes: 'Passed three cold starts.',
@@ -56,12 +58,38 @@ it('accepts account-free public cases, links Markdown evidence, and counts a rep
   const detail = await get('?case=' + caseId, cookie);
   expect(detail.headers.get('Cache-Control')).toBe('no-store');
   expect((await detail.json()).records).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: relatedId, source: markdown, code: '80871055' }),
+    expect.objectContaining({ id: relatedId, source: markdown, code: '80871055', sequence: '204A' }),
     expect.objectContaining({ id: recordId, votes: 1, voted: 1, relatedId, relatedTitle: 'Captured diagnostic' }),
   ]));
   expect((await (await get('?q=80871055')).json()).counts).toEqual({ cases: 1, records: 2, repairs: 1, backed: 1 });
   expect((await (await get('?q=80871055')).json()).cases).toHaveLength(1);
+  expect((await (await get('?q=PSQ+204a')).json()).cases).toHaveLength(1);
+  expect((await (await get('?q=2039')).json()).cases).toHaveLength(0);
   expect(await (await post({ action: 'vote', recordId, voted: false }, { Cookie: cookie })).json()).toEqual({ votes: 0, voted: false });
+});
+
+it('serves published archive links and exposes the archive classification without source IDs', async () => {
+  const caseId = '81049d33-b3e0-49af-998c-a8b69064c4d4';
+  const base = '81049d33-b3e0-49af-998c-a8b69064c4d5';
+  const hypothesis = '81049d33-b3e0-49af-998c-a8b69064c4d6';
+  const createdAt = '2026-12-18T00:00:00.000Z';
+  const record = { caseId, code: '', sequence: '', source: '', notes: 'Reviewed public excerpt', createdAt };
+  const payload = {
+    cases: [{ id: caseId, title: 'Test case', board: 'EDM-010', model: '', symptoms: 'Single beep', status: 'Investigating', createdAt }],
+    records: [
+      { ...record, id: base, kind: 'log', title: 'UART log', classification: 'Archived observation', code: '80810001', sequence: '2039' },
+      { ...record, id: hypothesis, kind: 'hypothesis', title: 'Provisional finding', classification: 'Researcher hypothesis' },
+    ],
+    links: [{ recordId: hypothesis, targetId: base, relation: 'related' }],
+  };
+  sqlite.prepare('INSERT INTO community_case_publications(digest,payload) VALUES (?,?)').run('a'.repeat(64), JSON.stringify(payload));
+  const detail = await (await get('?case=' + caseId)).json();
+  expect(detail.case.status).toBe('Investigating');
+  expect(detail.records).toContainEqual(expect.objectContaining({
+    id: hypothesis, classification: 'Researcher hypothesis', archiveLinks: [{ id: base, title: 'UART log', relation: 'related' }],
+  }));
+  expect(detail.records[0]).not.toHaveProperty('publication');
+  expect(detail.case).not.toHaveProperty('publication');
 });
 
 it('rejects cross-origin submission, unsupported links, unrelated evidence and votes on non-repairs', async () => {

@@ -25,7 +25,7 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
   return entries.length ? <ul className="research-dashboard-list">{entries.map(item => <li key={item.id}>
     <button type="button" className="research-dashboard-link" onClick={() => open(item.id)}>
       <span className="research-list-icon"><CircuitBoard size={18} aria-hidden="true"/></span>
-      <span><strong>{item.title}</strong><small>{[item.board, item.model, `${item.records} records`].filter(Boolean).join(' · ')}</small></span>
+      <span><strong>{item.title}</strong><small>{[item.board, item.model, item.status, `${item.records} records`].filter(Boolean).join(' · ')}</small></span>
     </button>
   </li>)}</ul> : <p>No community cases found.</p>;
 }
@@ -152,7 +152,7 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
     {!selected && section !== 'overview' && <section className="card">
       <h2>{section === 'evidence' ? 'Find evidence by console case' : section === 'compare' ? 'Compare console cases' : 'Find a console case'}</h2>
       <form className="research-case-form research-inline-form" onSubmit={event => { event.preventDefault(); setListPage(0); setSubmittedQuery(query.trim()); }}>
-        <label>Search case, board, model, or error code <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
+        <label>Search case, board, model, error code, or PSQ step <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
         <button type="submit" className="button">Search</button>
       </form>
       {overview && (section === 'compare' ? <CompareCases cases={overview.cases}/> : <CaseList entries={overview.cases} open={select}/>)}
@@ -162,8 +162,9 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
       <button className="button research-fit" type="button" onClick={() => select('')}><ArrowLeft size={15}/> All cases</button>
       <div className="research-dashboard-grid">
         <section className="card"><h2>{current.case.title}</h2>
-          <p className="muted">{[current.case.board, current.case.model].filter(Boolean).join(' · ')}</p>
+          <p className="muted">{[current.case.board, current.case.model, current.case.status].filter(Boolean).join(' · ')}</p>
           <h3>Symptoms</h3><p className="community-notes">{current.case.symptoms}</p>
+          <a className="button" href={`/?case=${encodeURIComponent(current.case.id)}#research`}>Case permalink <ArrowUpRight size={15}/></a>
         </section>
         <section className="card"><h2>Current diagnosis</h2>
           {latestDiagnosis ? <><strong>{latestDiagnosis.title}</strong><p className="community-notes">{latestDiagnosis.notes}</p></>
@@ -182,6 +183,7 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
           <label>Observations or results <textarea name="notes" rows={4} required maxLength={3500} placeholder="Summarize the test, conditions, and outcome. Remove identifying values from log excerpts."/></label>
           <div className="research-form-grid">
             <label>Error code <input name="code" maxLength={10} placeholder="80810001"/></label>
+            <label>PSQ step <input name="sequence" maxLength={6} placeholder="2039"/></label>
             <label>GitHub Markdown evidence <input name="source" type="url" maxLength={640} placeholder="https://github.com/owner/repo/blob/main/docs/evidence.md"/></label>
             {!!current.records.length && <><label>Related record <select name="relatedId"><option value="">None</option>
               {current.records.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
@@ -199,15 +201,24 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
         {current.records.filter(item => filter === 'all' || item.kind === filter).map(item => <article className="research-timeline-entry" key={item.id} id={`record-${item.id}`}>
           <span className="research-kind">{recordKinds[item.kind]}</span>
           <h3>{item.title}</h3>
-          <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · Community reported</small>
+          <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
           <p className="community-notes">{item.notes}</p>
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}
+            {item.sequence && <span className="research-kind">PSQ {item.sequence}</span>}
             {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
           </div>
           {item.relatedId && <p>{item.relation === 'supports' ? 'Supports' : 'Contradicts'} {item.relatedTitle}</p>}
+          {!!item.archiveLinks?.length && <ul className="research-evidence-links-list">
+            {item.archiveLinks.map(link => <li key={`${link.relation}:${link.id}`}>
+              {link.relation === 'supersedes' ? 'Supersedes' : 'Related evidence'}{' '}
+              {current.records.some(target => target.id === link.id && (filter === 'all' || filter === target.kind))
+                ? <button type="button" className="text-button" onClick={() => document.getElementById(`record-${link.id}`)?.scrollIntoView({ block: 'center' })}>{link.title}</button>
+                : <span>{link.title}</span>}
+            </li>)}
+          </ul>}
         </article>)}
         {!current.records.some(item => filter === 'all' || item.kind === filter) && <p>No matching records on this page.</p>}
         <PageControls page={page} more={current.more} turn={setPage}/>

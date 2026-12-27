@@ -1,4 +1,5 @@
 export const communityPath = '/__cst/community';
+export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 export const recordKinds = {
   log: 'UART / EMC', measurement: 'Measurement', evidence: 'Evidence',
   hypothesis: 'Hypothesis', repair: 'Repair', diagnosis: 'Diagnosis',
@@ -11,6 +12,7 @@ export interface CommunityCase {
   board: string;
   model: string;
   symptoms: string;
+  status: string;
   createdAt: string;
   records: number;
 }
@@ -21,10 +23,13 @@ export interface CommunityRecord {
   title: string;
   notes: string;
   code: string;
+  sequence: string;
+  classification: string;
   source: string;
   relatedId: string | null;
   relatedTitle: string | null;
   relation: '' | 'supports' | 'contradicts';
+  archiveLinks: { id: string; title: string; relation: 'related' | 'supersedes' }[];
   createdAt: string;
   votes: number;
   voted: number;

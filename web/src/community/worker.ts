@@ -1,4 +1,4 @@
-import { recordKinds, type CommunityCase, type CommunityRecord } from './contract';
+import { communityId, recordKinds, type CommunityCase, type CommunityRecord } from './contract';
 
 interface Statement {
   bind(...values: (string | number | null)[]): Statement;
@@ -12,9 +12,8 @@ export interface CommunityEnvironment {
   COMMUNITY_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
-const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.created_at AS createdAt';
+const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
-const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 const maxBody = 16_384;
 const pageSize = 30;
 
@@ -32,7 +31,7 @@ function response(data: unknown, status = 200, headers?: HeadersInit) {
 function voterCookie(request: Request) {
   const voter = request.headers.get('Cookie')?.split(';').map(value => value.trim())
     .find(value => value.startsWith('cst_voter='))?.slice('cst_voter='.length);
-  return voter && uuidPattern.test(voter) ? voter : null;
+  return voter && communityId.test(voter) ? voter : null;
 }
 
 async function readInput(request: Request): Promise<Record<string, unknown>> {
@@ -100,32 +99,39 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
       const id = searchParams.get('case');
       if (id !== null) {
-        if (!uuidPattern.test(id)) throw new CommunityError('Case not found.', 404);
+        if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
         const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
         const { results } = await db.prepare(`
-          SELECT r.id, r.kind, r.title, r.notes, r.code, r.source, related.id AS relatedId,
+          SELECT r.id, r.kind, r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
+            (SELECT json_group_array(json_object('id', target.id, 'title', target.title, 'relation', l.relation))
+              FROM community_archived_links l JOIN community_records target ON target.id = l.target_id
+              WHERE l.record_id = r.id AND target.hidden = 0) AS linked,
             (SELECT COUNT(*) FROM community_repair_votes WHERE record_id = r.id) AS votes,
             EXISTS(SELECT 1 FROM community_repair_votes WHERE record_id = r.id AND voter = ?) AS voted
           FROM community_records r LEFT JOIN community_records related ON related.id = r.related_id AND related.hidden = 0
           WHERE r.case_id = ? AND r.hidden = 0 ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
-        `).bind(voter, id, pageSize + 1, offset).all<CommunityRecord>();
+        `).bind(voter, id, pageSize + 1, offset).all<Omit<CommunityRecord, 'archiveLinks'> & { linked: string }>();
         const diagnosis = await db.prepare(`
           SELECT title, notes FROM community_records WHERE case_id = ? AND kind = 'diagnosis' AND hidden = 0
           ORDER BY created_at DESC, id DESC LIMIT 1
         `).bind(id).first();
-        return response({ case: found, diagnosis, records: results.slice(0, pageSize), more: results.length > pageSize });
+        const records = results.slice(0, pageSize).map(({ linked, ...record }) => ({ ...record, archiveLinks: JSON.parse(linked) }));
+        return response({ case: found, diagnosis, records, more: results.length > pageSize });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120);
+      const diagnostic = term.replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
+      const code = /^[\dA-F]{8}$/.test(diagnostic) ? diagnostic : null;
+      const sequence = /^[\dA-F]{4}$/.test(diagnostic) ? diagnostic : null;
       const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
       const { results } = await db.prepare(`
         SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.hidden = 0 AND
         (? = '' OR c.title LIKE ? ESCAPE '\\' OR c.board LIKE ? ESCAPE '\\' OR c.model LIKE ? ESCAPE '\\'
-        OR EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND r.code = ? COLLATE NOCASE))
+        OR EXISTS(SELECT 1 FROM community_records r WHERE r.case_id = c.id AND r.hidden = 0 AND (r.code = ? OR r.sequence = ?)))
         ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?
-      `).bind(term, like, like, like, term.replace(/^0x/i, ''), pageSize + 1, offset).all<CommunityCase>();
+      `).bind(term, like, like, like, code, sequence, pageSize + 1, offset).all<CommunityCase>();
       const counts = await db.prepare(`
         SELECT (SELECT COUNT(*) FROM community_cases WHERE hidden = 0) AS cases, COUNT(*) AS records,
           COUNT(*) FILTER(WHERE r.kind = 'repair') AS repairs, COUNT(*) FILTER(WHERE r.source <> '') AS backed
@@ -154,27 +160,29 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
     if (action === 'record') {
       const caseId = field(data, 'caseId', 36, true);
       const kind = field(data, 'kind', 16, true);
-      if (!uuidPattern.test(caseId) || !Object.hasOwn(recordKinds, kind)) throw new CommunityError('Check the case and record type.');
+      if (!communityId.test(caseId) || !Object.hasOwn(recordKinds, kind)) throw new CommunityError('Check the case and record type.');
       const code = field(data, 'code', 10).replace(/^0x/i, '').toUpperCase();
       if (code && !/^[\dA-F]{8}$/.test(code)) throw new CommunityError('Enter an eight-digit error code.');
+      const sequence = field(data, 'sequence', 6).replace(/^0x/i, '').toUpperCase();
+      if (sequence && !/^[\dA-F]{4}$/.test(sequence)) throw new CommunityError('Enter a four-digit hexadecimal PSQ step.');
       const relatedId = field(data, 'relatedId', 36);
       const relation = field(data, 'relation', 16);
-      if (relatedId ? !uuidPattern.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
+      if (relatedId ? !communityId.test(relatedId) || !['supports', 'contradicts'].includes(relation) : relation) {
         throw new CommunityError('Check the evidence relationship.');
       }
       const result = await db.prepare(`
-        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at)
-        SELECT ?,c.id,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
+        INSERT INTO community_records(id,case_id,kind,title,notes,code,source,related_id,relation,created_at,sequence)
+        SELECT ?,c.id,?,?,?,?,?,?,?,?,? FROM community_cases c WHERE c.id = ? AND c.hidden = 0
           AND (? IS NULL OR EXISTS (SELECT 1 FROM community_records r WHERE r.id = ? AND r.case_id = c.id AND r.hidden = 0))
       `).bind(id, kind, field(data, 'title', 160, true), field(data, 'notes', 3500, true), code,
-        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, caseId,
+        markdownSource(field(data, 'source', 640)), relatedId || null, relation, time, sequence, caseId,
         relatedId || null, relatedId || null).run();
       if (!result.meta.changes) throw new CommunityError('The case or related record is unavailable.', 404);
       return response({ id }, 201);
     }
 
     const recordId = field(data, 'recordId', 36, true);
-    if (!uuidPattern.test(recordId) || typeof data.voted !== 'boolean') throw new CommunityError('Check the repair vote.');
+    if (!communityId.test(recordId) || typeof data.voted !== 'boolean') throw new CommunityError('Check the repair vote.');
     const repair = await db.prepare(`
       SELECT r.id FROM community_records r JOIN community_cases c ON c.id = r.case_id
       WHERE r.id = ? AND r.kind = 'repair' AND r.hidden = 0 AND c.hidden = 0

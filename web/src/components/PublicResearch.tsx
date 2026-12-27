@@ -3,6 +3,7 @@ import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, Git
 import { findPublicResearch, publicResearchLabels, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
+import { communityId } from '../community/contract';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 
@@ -35,11 +36,15 @@ export default function PublicResearch({ initialCode, onDiagnostic, tools, back 
   initialCode: string;
   onDiagnostic: (code: string) => void;
 }) {
+  const [initialCase] = useState(() => {
+    const requested = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('case') ?? '';
+    return communityId.test(requested) ? requested : '';
+  });
   const [query, setQuery] = useState(initialCode);
-  const [section, setSection] = useState<Section>(initialCode ? 'all' : 'overview');
+  const [section, setSection] = useState<Section>(initialCode ? 'all' : initialCase ? 'cases' : 'overview');
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<CaseTemplate | null>(null);
-  const [caseId, setCaseId] = useState('');
+  const [caseId, setCaseId] = useState(initialCase);
   const [communityQuery, setCommunityQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
