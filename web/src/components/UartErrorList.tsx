@@ -20,7 +20,7 @@ import { ResearchCodeButton } from './ResearchCodeButton';
 export function UartErrorList({records, onCapture, onLookup}: {
   records: readonly UartErrorRecord[];
   onCapture?: (record: UartErrorRecord) => void;
-  onLookup?: (code: string) => void;
+  onLookup?: (code: string, sequence?: string) => void;
 }) {
   const pairs = uartRelatedRecords(records);
   const repeated = uartRepeatedReplies(records);
@@ -31,7 +31,7 @@ export function UartErrorList({records, onCapture, onLookup}: {
       const {slot, code, context, raw, verboseWarning} = record;
       const entry = lookupErrorManagerCode(code);
       return <div key={slot}>
-        <ResearchCodeButton code={code} onLookup={onLookup}/>
+        <ResearchCodeButton code={code} sequence={context?.sequenceHex} onLookup={onLookup}/>
         <span>
           <strong>{entry?.label ?? 'Meaning not established'}</strong>
           <small>Read index {slot} · {entry?.confidence ?? 'Unknown(raw)'}</small>

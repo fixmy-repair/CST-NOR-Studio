@@ -1,4 +1,7 @@
-import { communityId, recordKinds, type CommunityCase, type CommunityRecord } from './contract';
+import {
+  codeRange, communityId, communityPageSize, recordedCode, recordedSequence, recordKinds,
+  type CommunityCase, type CommunityComparison, type CommunityEvidenceHit, type CommunityRecord,
+} from './contract';
 
 interface Statement {
   bind(...values: (string | number | null)[]): Statement;
@@ -7,15 +10,17 @@ interface Statement {
   run(): Promise<{ meta: { changes: number } }>;
 }
 
+interface CommunitySession { prepare(sql: string): Statement }
+
 export interface CommunityEnvironment {
-  COMMUNITY_DB?: { withSession(constraint: 'first-primary'): { prepare(sql: string): Statement } };
+  COMMUNITY_DB?: { withSession(constraint: 'first-primary'): CommunitySession };
   COMMUNITY_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
 const caseColumns = 'c.id, c.title, c.board, c.model, c.symptoms, c.status, c.created_at AS createdAt';
 const recordCount = '(SELECT COUNT(*) FROM community_records WHERE case_id = c.id AND hidden = 0) AS records';
 const maxBody = 16_384;
-const pageSize = 30;
+const pageSize = communityPageSize;
 
 class CommunityError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -82,6 +87,71 @@ function markdownSource(value: string) {
   throw new CommunityError('Use a GitHub link to a Markdown file.');
 }
 
+async function evidenceSearch(db: CommunitySession, params: URLSearchParams, offset: number) {
+  const rawCode = params.get('code');
+  const rawSequence = params.get('sequence');
+  const mask = params.get('mask');
+  const code = recordedCode(rawCode);
+  const sequence = recordedSequence(rawSequence);
+  const range = code && codeRange(code, mask ?? 'FFFFFFFF');
+  if ((rawCode !== null && !range) || (rawSequence !== null && !sequence) || (mask !== null && !range)
+    || (!range && !sequence)) throw new CommunityError('Enter an error code or PSQ step to search evidence.');
+
+  const conditions = ['r.hidden = 0', 'c.hidden = 0'];
+  const values: string[] = [];
+  if (range) {
+    conditions.push('r.code BETWEEN ? AND ?');
+    values.push(range.lower, range.upper);
+  }
+  if (sequence) {
+    conditions.push("r.sequence <> '' AND r.sequence = ?");
+    values.push(sequence);
+  }
+  const { results } = await db.prepare(`
+    SELECT r.id, r.case_id AS caseId, c.title AS caseTitle, c.board, r.kind, r.title,
+      r.code, r.sequence, r.source, r.classification, r.created_at AS createdAt
+    FROM community_records r JOIN community_cases c ON c.id = r.case_id
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?
+  `).bind(...values, pageSize + 1, offset).all<CommunityEvidenceHit>();
+  return { records: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
+async function compareEvidence(db: CommunitySession, left: string, right: string | null): Promise<CommunityComparison> {
+  if (!communityId.test(left) || !right || !communityId.test(right) || left === right) {
+    throw new CommunityError('Choose two different cases to compare.');
+  }
+  const visible = await db.prepare('SELECT COUNT(*) AS count FROM community_cases WHERE id IN (?, ?) AND hidden = 0')
+    .bind(left, right).first<{ count: number }>();
+  if (visible?.count !== 2) throw new CommunityError('A case is unavailable.', 404);
+
+  const { results } = await db.prepare(`
+    WITH observed AS (
+      SELECT r.id, r.case_id, r.code, r.sequence, r.created_at
+      FROM community_records r JOIN community_cases c ON c.id = r.case_id
+      WHERE r.case_id IN (?, ?) AND r.hidden = 0 AND c.hidden = 0
+    ), shared AS (
+      SELECT code, sequence, 0 AS priority FROM observed WHERE code <> '' AND sequence <> ''
+      GROUP BY code, sequence HAVING COUNT(DISTINCT case_id) = 2
+      UNION ALL
+      SELECT code, '', 1 FROM observed WHERE code <> '' GROUP BY code HAVING COUNT(DISTINCT case_id) = 2
+      UNION ALL
+      SELECT '', sequence, 2 FROM observed WHERE sequence <> '' GROUP BY sequence HAVING COUNT(DISTINCT case_id) = 2
+    )
+    SELECT h.code, h.sequence,
+      (SELECT id FROM observed r WHERE r.case_id = ? AND (h.code = '' OR r.code = h.code)
+        AND (h.sequence = '' OR r.sequence = h.sequence) ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS leftRecord,
+      (SELECT id FROM observed r WHERE r.case_id = ? AND (h.code = '' OR r.code = h.code)
+        AND (h.sequence = '' OR r.sequence = h.sequence) ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS rightRecord
+    FROM shared h
+    WHERE h.priority = 0 OR NOT EXISTS (
+      SELECT 1 FROM shared pair WHERE pair.priority = 0 AND (pair.code = h.code OR pair.sequence = h.sequence)
+    )
+    ORDER BY h.priority, h.code, h.sequence LIMIT ?
+  `).bind(left, right, left, right, pageSize + 1).all<CommunityComparison['shared'][number]>();
+  return { shared: results.slice(0, pageSize), more: results.length > pageSize };
+}
+
 export async function communityRequest(request: Request, env: CommunityEnvironment) {
   const { searchParams, origin } = new URL(request.url);
   if (request.method !== 'GET' && request.method !== 'POST') {
@@ -95,14 +165,28 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
   const voter = voterCookie(request);
   try {
     if (request.method === 'GET') {
-      const offset = Number(searchParams.get('offset') ?? '0');
+      let offset = Number(searchParams.get('offset') ?? '0');
       if (!Number.isInteger(offset) || offset < 0 || offset > 30_000) throw new CommunityError('Invalid page.');
+      if (searchParams.get('view') === 'evidence') return response(await evidenceSearch(db, searchParams, offset));
+      const left = searchParams.get('compare');
+      if (left !== null) return response(await compareEvidence(db, left, searchParams.get('with')));
       const id = searchParams.get('case');
       if (id !== null) {
         if (!communityId.test(id)) throw new CommunityError('Case not found.', 404);
         const found = await db.prepare(`SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.id = ? AND c.hidden = 0`)
           .bind(id).first<CommunityCase>();
         if (!found) throw new CommunityError('Case not found.', 404);
+        const focusRecord = searchParams.get('record');
+        if (focusRecord !== null) {
+          if (!communityId.test(focusRecord)) throw new CommunityError('Evidence record not found.', 404);
+          const position = await db.prepare(`
+            SELECT (SELECT COUNT(*) FROM community_records r WHERE r.case_id = target.case_id AND r.hidden = 0
+              AND (r.created_at, r.id) > (target.created_at, target.id)) AS position
+            FROM community_records target WHERE target.id = ? AND target.case_id = ? AND target.hidden = 0
+          `).bind(focusRecord, id).first<{ position: number }>();
+          if (!position) throw new CommunityError('Evidence record not found.', 404);
+          offset = Math.floor(position.position / pageSize) * pageSize;
+        }
         const { results } = await db.prepare(`
           SELECT r.id, r.kind, r.title, r.notes, r.code, r.sequence, r.source, r.classification, related.id AS relatedId,
             related.title AS relatedTitle, r.relation, r.created_at AS createdAt,
@@ -119,12 +203,11 @@ export async function communityRequest(request: Request, env: CommunityEnvironme
           ORDER BY created_at DESC, id DESC LIMIT 1
         `).bind(id).first();
         const records = results.slice(0, pageSize).map(({ linked, ...record }) => ({ ...record, archiveLinks: JSON.parse(linked) }));
-        return response({ case: found, diagnosis, records, more: results.length > pageSize });
+        return response({ case: found, diagnosis, records, more: results.length > pageSize, offset, focusRecord });
       }
       const term = (searchParams.get('q') ?? '').trim().slice(0, 120);
-      const diagnostic = term.replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
-      const code = /^[\dA-F]{8}$/.test(diagnostic) ? diagnostic : null;
-      const sequence = /^[\dA-F]{4}$/.test(diagnostic) ? diagnostic : null;
+      const code = recordedCode(term);
+      const sequence = recordedSequence(term);
       const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
       const { results } = await db.prepare(`
         SELECT ${caseColumns}, ${recordCount} FROM community_cases c WHERE c.hidden = 0 AND

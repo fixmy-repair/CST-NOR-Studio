@@ -1,21 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Activity, ArrowLeft, ArrowUpRight, Check, CircuitBoard, ClipboardList, Database, FlaskConical, Plus, Terminal, ThumbsUp } from 'lucide-react';
-import { communityPath, recordKinds, type CommunityCase, type CommunityCaseDetail, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
+import { communityCaseLink, communityPageSize, recordKinds, type CommunityCase, type CommunityCaseDetail,
+  type CommunityComparison, type CommunityOverview, type CommunityRecord, type RecordKind } from '../community/contract';
+import { fetchCommunity as request } from '../community/client';
 import { ResearchStats } from './ResearchNavigation';
 import type { CaseTemplate } from '../research/case-templates';
 
 const icons = { log: Terminal, measurement: Activity, evidence: Database, hypothesis: FlaskConical, repair: CircuitBoard, diagnosis: ClipboardList };
 const kinds = Object.keys(recordKinds) as RecordKind[];
-const pageSize = 30;
-
-async function request<T>(endpoint = '', data?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(communityPath + endpoint, data
-    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
-    : { signal, cache: 'no-store' });
-  const result = await res.json().catch(() => null);
-  if (!res.ok || !result) throw new Error(result?.error ?? 'Community cases are unavailable. Try again when online.');
-  return result as T;
-}
+const pageSize = communityPageSize;
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'The request failed.';
@@ -30,16 +23,19 @@ function CaseList({ entries, open }: { entries: CommunityCase[]; open: (id: stri
   </li>)}</ul> : <p>No community cases found.</p>;
 }
 
-export default function CommunityResearch({ section, caseId, openCase, showCases, creating, setCreating, toolkit, seedQuery = '', onDiagnostic, template }: {
+export default function CommunityResearch({ section, caseId, recordId, openCase, showCases, creating, setCreating, toolkit,
+  seedQuery = '', onDiagnostic, onSequence, template }: {
   section: 'overview' | 'cases' | 'compare' | 'evidence';
   caseId: string;
-  openCase: (id: string) => void;
+  recordId: string;
+  openCase: (id: string, recordId?: string) => void;
   showCases: () => void;
   creating: boolean;
   setCreating: (open: boolean) => void;
   toolkit: ReactNode;
   seedQuery?: string;
   onDiagnostic: (code: string) => void;
+  onSequence: (sequence: string) => void;
   template: CaseTemplate | null;
 }) {
   const [overview, setOverview] = useState<CommunityOverview | null>(null);
@@ -48,7 +44,7 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
   const [draft, setDraft] = useState<RecordKind | null>(null);
   const [query, setQuery] = useState(seedQuery);
   const [submittedQuery, setSubmittedQuery] = useState(seedQuery);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState<number | null>(null);
   const [listPage, setListPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -57,7 +53,11 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
   const [saveError, setSaveError] = useState('');
   const selected = section === 'cases' ? caseId : '';
   const term = section === 'overview' ? '' : submittedQuery;
-  const lookup = selected ? `?case=${selected}&offset=${page * pageSize}` : `?${new URLSearchParams({ q: term, offset: String((section === 'overview' ? 0 : listPage) * pageSize) })}`;
+  const lookupQuery = selected ? new URLSearchParams({ case: selected })
+    : new URLSearchParams({ q: term, offset: String((section === 'overview' ? 0 : listPage) * pageSize) });
+  if (selected && page === null && recordId) lookupQuery.set('record', recordId);
+  else if (selected && page) lookupQuery.set('offset', String(page * pageSize));
+  const lookup = `?${lookupQuery}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,12 +71,12 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
     return () => controller.abort();
   }, [lookup, selected, refresh]);
 
-  function select(id: string) {
+  function select(id: string, record?: string) {
     setDraft(null);
     setFilter('all');
-    setPage(0);
+    setPage(null);
     setSaveError('');
-    openCase(id);
+    openCase(id, record);
   }
 
   async function save(event: FormEvent<HTMLFormElement>, action: 'case' | 'record') {
@@ -112,6 +112,14 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
   }
 
   const current = detail?.case.id === selected ? detail : null;
+  const focusRecord = current?.focusRecord;
+  useEffect(() => {
+    if (focusRecord) {
+      const element = document.getElementById(`record-${focusRecord}`);
+      element?.focus({ preventScroll: true });
+      element?.scrollIntoView({ block: 'center' });
+    }
+  }, [focusRecord]);
   const latestDiagnosis = current?.diagnosis;
   return <>
     {creating && <section className="card"><h2>New console case</h2>
@@ -155,7 +163,7 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
         <label>Search case, board, model, error code, or PSQ step <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
         <button type="submit" className="button">Search</button>
       </form>
-      {overview && (section === 'compare' ? <CompareCases cases={overview.cases}/> : <CaseList entries={overview.cases} open={select}/>)}
+      {overview && (section === 'compare' ? <CompareCases cases={overview.cases} open={select}/> : <CaseList entries={overview.cases} open={select}/>)}
       {overview && <PageControls page={listPage} more={overview.more} turn={setListPage}/>}
     </section>}
     {current && <>
@@ -164,7 +172,7 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
         <section className="card"><h2>{current.case.title}</h2>
           <p className="muted">{[current.case.board, current.case.model, current.case.status].filter(Boolean).join(' · ')}</p>
           <h3>Symptoms</h3><p className="community-notes">{current.case.symptoms}</p>
-          <a className="button" href={`/?case=${encodeURIComponent(current.case.id)}#research`}>Case permalink <ArrowUpRight size={15}/></a>
+          <a className="button" href={communityCaseLink(current.case.id)}>Case permalink <ArrowUpRight size={15}/></a>
         </section>
         <section className="card"><h2>Current diagnosis</h2>
           {latestDiagnosis ? <><strong>{latestDiagnosis.title}</strong><p className="community-notes">{latestDiagnosis.notes}</p></>
@@ -198,14 +206,15 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
       <section className="card"><h2>Research timeline</h2>
         <div className="research-timeline-filters">{(['all', ...kinds] as const).map(kind => <button key={kind} className="button" type="button"
           aria-pressed={kind === filter} onClick={() => setFilter(kind)}>{kind === 'all' ? 'All' : recordKinds[kind]}</button>)}</div>
-        {current.records.filter(item => filter === 'all' || item.kind === filter).map(item => <article className="research-timeline-entry" key={item.id} id={`record-${item.id}`}>
+        {current.records.filter(item => filter === 'all' || item.kind === filter).map(item => <article className="research-timeline-entry"
+          tabIndex={-1} key={item.id} id={`record-${item.id}`}>
           <span className="research-kind">{recordKinds[item.kind]}</span>
           <h3>{item.title}</h3>
           <small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time> · {item.classification || 'Community reported'}</small>
           <p className="community-notes">{item.notes}</p>
           <div className="button-row">
             {item.code && <button className="button" type="button" onClick={() => onDiagnostic(item.code)}><code>{item.code}</code></button>}
-            {item.sequence && <span className="research-kind">PSQ {item.sequence}</span>}
+            {item.sequence && <button className="button" type="button" onClick={() => onSequence(item.sequence)}>PSQ <code>{item.sequence}</code></button>}
             {item.source && <a className="button" href={item.source} target="_blank" rel="noopener noreferrer">GitHub evidence <ArrowUpRight size={15}/></a>}
             {item.kind === 'repair' && <button className="button" type="button" disabled={working} aria-pressed={!!item.voted}
               onClick={() => void vote(item)}><ThumbsUp size={15}/>{item.voted ? 'Upvoted' : 'Upvote repair'} · {item.votes}</button>}
@@ -216,12 +225,12 @@ export default function CommunityResearch({ section, caseId, openCase, showCases
               {link.relation === 'supersedes' ? 'Supersedes' : 'Related evidence'}{' '}
               {current.records.some(target => target.id === link.id && (filter === 'all' || filter === target.kind))
                 ? <button type="button" className="text-button" onClick={() => document.getElementById(`record-${link.id}`)?.scrollIntoView({ block: 'center' })}>{link.title}</button>
-                : <span>{link.title}</span>}
+                : <button type="button" className="text-button" onClick={() => select(current.case.id, link.id)}>{link.title}</button>}
             </li>)}
           </ul>}
         </article>)}
         {!current.records.some(item => filter === 'all' || item.kind === filter) && <p>No matching records on this page.</p>}
-        <PageControls page={page} more={current.more} turn={setPage}/>
+        <PageControls page={page ?? Math.floor((current.offset ?? 0) / pageSize)} more={current.more} turn={setPage}/>
       </section>
     </>}
   </>;
@@ -234,20 +243,55 @@ function PageControls({ page, more, turn }: { page: number; more: boolean; turn:
   </div>;
 }
 
-function CompareCases({ cases }: { cases: CommunityCase[] }) {
-  const [left, setLeft] = useState('');
-  const [right, setRight] = useState('');
-  const items = [left, right].map(id => cases.find(item => item.id === id));
+function CompareCases({ cases, open }: { cases: CommunityCase[]; open: (caseId: string, recordId: string) => void }) {
+  const [first, setLeft] = useState<CommunityCase | null>(null);
+  const [second, setRight] = useState<CommunityCase | null>(null);
+  const left = first?.id;
+  const right = second?.id;
+  const items = [first, second];
   const setters = [setLeft, setRight];
-  return <div className="research-dashboard-grid">{items.map((item, index) => <div key={index}
+  const [comparison, setComparison] = useState<CommunityComparison | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setComparison(null);
+    setError('');
+    if (!left || !right) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ compare: left, with: right });
+    void request<CommunityComparison>(`?${query}`, undefined, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setComparison(result); })
+      .catch(error => { if (!controller.signal.aborted) setError(message(error)); });
+    return () => controller.abort();
+  }, [left, right]);
+  return <><div className="research-dashboard-grid">{items.map((item, index) => {
+    const options = item && !cases.some(candidate => candidate.id === item.id) ? [item, ...cases] : cases;
+    return <div key={index}
     className="research-case-form">
     <label>{index === 0 ? 'First case' : 'Second case'}
-      <select value={item?.id ?? ''} onChange={event => setters[index](event.target.value)}>
+      <select value={item?.id ?? ''} onChange={event => setters[index](options.find(candidate => candidate.id === event.target.value) ?? null)}>
         <option value="">Choose a case</option>
-        {cases.filter(item => item.id !== (index === 0 ? right : left)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        {options.filter(item => item.id !== (index === 0 ? right : left)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select>
     </label>
     {item && <><p>{[item.board, item.model, `${item.records} records`].filter(Boolean).join(' · ')}</p>
       <p className="community-notes">{item.symptoms}</p></>}
-  </div>)}</div>;
+  </div>;
+  })}</div>
+  {left && right && <section aria-label="Shared case evidence">
+    <h3>Shared diagnostic observations</h3>
+    {error ? <p className="research-alert" role="alert">{error}</p>
+      : !comparison ? <p role="status">Looking for shared records…</p>
+        : comparison.shared.length ? <ul className="research-dashboard-list">
+          {comparison.shared.map(({ code, sequence, leftRecord, rightRecord }) => <li key={code + sequence}>
+            <p>{code && sequence ? 'Same code and PSQ step in both records' : code ? 'Same recorded error code' : 'Same recorded PSQ step'}{' '}
+              <code>{[code, sequence && `PSQ ${sequence}`].filter(Boolean).join(' · ')}</code></p>
+            <div className="button-row">
+              <button type="button" className="button" onClick={() => open(left, leftRecord)}>First case evidence</button>
+              <button type="button" className="button" onClick={() => open(right, rightRecord)}>Second case evidence</button>
+            </div>
+          </li>)}
+        </ul> : <p>No shared error codes or PSQ steps.</p>}
+    {comparison?.more && <p>Showing the first {pageSize} shared observations.</p>}
+  </section>}
+  </>;
 }

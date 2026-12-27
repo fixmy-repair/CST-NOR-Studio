@@ -3,7 +3,9 @@ import { Activity, ArrowUpRight, CircuitBoard, ClipboardList, Cpu, Database, Git
 import { findPublicResearch, publicResearchLabels, type PublicResearchScope } from '../lib/public-research';
 import ResearchNavigation, { type ResearchShellActions } from './ResearchNavigation';
 import CommunityResearch from './CommunityResearch';
-import { communityId } from '../community/contract';
+import PublicCaseEvidence from './PublicCaseEvidence';
+import { communityId, recordedSequence } from '../community/contract';
+import { lookupCode } from '../lib/code-search';
 import { researchErrorCode } from './ResearchCodeButton';
 import { builtInCaseTemplates, type CaseTemplate } from '../research/case-templates';
 
@@ -32,19 +34,24 @@ const toolkitItems = [
   { id: 'sequence', label: 'Power sequences', icon: Activity, description: 'Find PSQ steps and firmware context.' },
 ] as const;
 
-export default function PublicResearch({ initialCode, onDiagnostic, tools, back }: ResearchShellActions & {
+export default function PublicResearch({ initialCode, initialSequence, onDiagnostic, tools, back }: ResearchShellActions & {
   initialCode: string;
+  initialSequence?: string;
   onDiagnostic: (code: string) => void;
 }) {
-  const [initialCase] = useState(() => {
-    const requested = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('case') ?? '';
-    return communityId.test(requested) ? requested : '';
-  });
+  const [initialCase, initialRecord] = useMemo(() => {
+    const requested = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+    return ['case', 'record'].map(key => {
+      const value = requested.get(key) ?? '';
+      return communityId.test(value) ? value : '';
+    });
+  }, []);
   const [query, setQuery] = useState(initialCode);
   const [section, setSection] = useState<Section>(initialCode ? 'all' : initialCase ? 'cases' : 'overview');
   const [creating, setCreating] = useState(false);
   const [template, setTemplate] = useState<CaseTemplate | null>(null);
   const [caseId, setCaseId] = useState(initialCase);
+  const [recordId, setRecordId] = useState(initialRecord);
   const [communityQuery, setCommunityQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const scope: PublicResearchScope | null = section === 'overview' || section === 'cases' || section === 'compare'
@@ -56,10 +63,23 @@ export default function PublicResearch({ initialCode, onDiagnostic, tools, back 
     setQuery('');
     setCommunityQuery('');
     setCaseId('');
+    setRecordId('');
     setLimit(pageSize);
     setSection(next);
   }
+  function openCase(id: string, record = '') {
+    setCaseId(id);
+    setRecordId(record);
+    setSection('cases');
+  }
+  function openSequence(sequence: string) {
+    navigate('sequence');
+    setQuery(`PSQ ${sequence}`);
+  }
   const caseCode = researchErrorCode(query);
+  const caseStep = caseCode && caseCode === initialCode ? initialSequence
+    : section === 'sequence' || /^\s*PSQ\s/i.test(query) ? recordedSequence(query) ?? undefined : undefined;
+  const mask = caseCode ? lookupCode(caseCode)?.mask : undefined;
   const hasMore = results.some(group => group.rows.length > limit);
   const total = results.reduce((sum, group) => sum + group.rows.length, 0);
   const activeCase = section === 'cases' && caseId;
@@ -76,9 +96,9 @@ export default function PublicResearch({ initialCode, onDiagnostic, tools, back 
         setCreating(true);
       }}><Plus size={17}/> New case</button>}>
       {(section === 'overview' || section === 'cases' || section === 'compare' || section === 'evidence') &&
-        <CommunityResearch key={communityQuery} section={section} caseId={caseId} creating={creating} setCreating={setCreating}
+        <CommunityResearch key={communityQuery} section={section} caseId={caseId} recordId={recordId} creating={creating} setCreating={setCreating}
           seedQuery={communityQuery} onDiagnostic={onDiagnostic} template={template}
-          openCase={id => { setCaseId(id); setSection('cases'); }} showCases={() => navigate('cases')}
+          onSequence={openSequence} openCase={openCase} showCases={() => navigate('cases')}
           toolkit={<section className="card"><h2>Research toolkit</h2><ul className="research-dashboard-list">
             {toolkitItems.map(({ id, label, icon: Icon, description }) => <li key={id}>
               <button type="button" className="research-dashboard-link" onClick={() => navigate(id)}>
@@ -111,6 +131,9 @@ export default function PublicResearch({ initialCode, onDiagnostic, tools, back 
         </div>}
         <p role="status">{total ? `${total.toLocaleString()} matching records` : 'No matching research records.'}</p>
       </section>}
+      {scope && (caseCode || caseStep) &&
+        <PublicCaseEvidence key={`${caseCode ?? ''}:${caseStep ?? ''}`} code={caseCode ?? undefined} mask={mask}
+          sequence={caseStep} open={openCase}/>}
       {results.map(({ kind, rows }) => <section className="card" key={kind}>
         <div className="card-head"><h2>{publicResearchLabels[kind]}</h2>
           {rows.length > limit && <small>{limit} of {rows.length.toLocaleString()}</small>}

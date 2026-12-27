@@ -3,6 +3,7 @@
 These notes document the observations behind selected entries in [C.S.T. NOR Studio](https://cst-nor-studio.newmecha.workers.dev/#research).
 
 - [EDM-010 single beep and no LED](80810001-edm010.md)
+- [EDM-033 intermittent two-second blue light](80810001-edm033.md)
 - [808710xx flash controller diagnostic family](808710xx.md)
 - [HDMI configuration and EMCAREA checksums](hdmi-profile.md)
 

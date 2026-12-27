@@ -39,7 +39,8 @@ export function findPublicResearch(input: string, scope: PublicResearchScope): {
       id: `${entry.code}/${entry.mask ?? 'exact'}/${entry.scope}`,
       title: entry.label,
       context: [entry.code, entry.publicCode, entry.scope, entry.confidence].filter(Boolean).join(' · '),
-      facts: [entry.evidence, ...(entry.confirmedRepairs?.map(repair => [repair.board, repair.fault, repair.outcome].join(' · ')) ?? [])].filter(Boolean),
+      facts: [...new Set([entry.evidence, ...(entry.parameterDetails ?? []), ...(entry.limitations ?? []),
+        ...(entry.confirmedRepairs?.map(repair => [repair.board, repair.fault, repair.outcome].join(' · ')) ?? [])].filter(Boolean))],
       diagnostics: [entry.code],
       source: entry.source,
     })),
@@ -66,7 +67,7 @@ export function findPublicResearch(input: string, scope: PublicResearchScope): {
     })),
   });
   if (scope === 'all' || scope === 'sequence') groups.push({
-    kind: 'sequence', rows: sequenceRows.filter(row => contains(query, row.id, row.title)),
+    kind: 'sequence', rows: sequenceRows.filter(row => contains(query.replace(/^psq\s+/, ''), row.id, row.title)),
   });
   return groups;
 }

@@ -1,10 +1,36 @@
 export const communityPath = '/__cst/community';
 export const communityId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+export const communityPageSize = 30;
 export const recordKinds = {
   log: 'UART / EMC', measurement: 'Measurement', evidence: 'Evidence',
   hypothesis: 'Hypothesis', repair: 'Repair', diagnosis: 'Diagnosis',
 } as const;
 export type RecordKind = keyof typeof recordKinds;
+
+export function communityCaseLink(caseId: string, recordId?: string) {
+  const query = new URLSearchParams({ case: caseId });
+  if (recordId) query.set('record', recordId);
+  return `/?${query}#research`;
+}
+
+export function recordedCode(raw: string | null) {
+  const code = raw?.trim().replace(/^0x/i, '').toUpperCase();
+  return code && /^[A-F0-9]{8}$/.test(code) && code !== '00000000' && code !== 'FFFFFFFF' ? code : null;
+}
+
+export function recordedSequence(raw: string | null) {
+  const step = raw?.trim().replace(/^(?:PSQ\s+)?(?:0x)?/i, '').toUpperCase();
+  return step && /^[A-F0-9]{4}$/.test(step) ? step : null;
+}
+
+export function codeRange(code: string, mask: string) {
+  if (!/^[\dA-F]{8}$/.test(mask)) return null;
+  const variable = ~Number.parseInt(mask, 16) >>> 0;
+  if (variable === 0xFFFFFFFF || (variable & (variable + 1)) !== 0) return null;
+  const lower = Number.parseInt(code, 16) & ~variable;
+  const hex = (value: number) => (value >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  return { lower: hex(lower), upper: hex(lower | variable) };
+}
 
 export interface CommunityCase {
   id: string;
@@ -45,5 +71,28 @@ export interface CommunityCaseDetail {
   case: CommunityCase;
   diagnosis: Pick<CommunityRecord, 'title' | 'notes'> | null;
   records: CommunityRecord[];
+  more: boolean;
+  offset: number;
+  focusRecord: string | null;
+}
+
+export type CommunityEvidenceHit = Pick<CommunityRecord, 'id' | 'kind' | 'title' | 'code' | 'sequence' | 'source' | 'classification' | 'createdAt'> & {
+  caseId: string;
+  caseTitle: string;
+  board: string;
+};
+
+export interface CommunityEvidencePage {
+  records: CommunityEvidenceHit[];
+  more: boolean;
+}
+
+export interface CommunityComparison {
+  shared: {
+    code: string;
+    sequence: string;
+    leftRecord: string;
+    rightRecord: string;
+  }[];
   more: boolean;
 }
