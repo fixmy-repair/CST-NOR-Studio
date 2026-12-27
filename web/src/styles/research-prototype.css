@@ -1496,8 +1496,13 @@
 }
 @media (max-width: 650px) {
   .research-prototype .sync,
-  .research-prototype .header-actions > .btn:not(.primary) {
+  .research-prototype .header-actions > .btn:not(.primary, .community-account-link) {
     display: none;
+  }
+  .research-prototype .header-actions:has(.community-account-link) .btn {
+    padding: 8px 10px;
+    font-size: 0.75rem;
+    white-space: nowrap;
   }
   .research-prototype .sidebar:not(.open) {
     visibility: hidden;

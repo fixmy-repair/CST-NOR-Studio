@@ -184,7 +184,7 @@ export default function PublicResearch({ initialCode, initialSequence, initialFi
   return <div className="public-research">
     <PrototypeResearchShell sections={sections} current={section} onChange={navigate} tools={tools} back={back}
       connected={connected} trail={activeCase ? 'Case details' : undefined} onSources={() => navigate('sources')}
-      action={<><a className="btn" href={accountUrl}>{account?.role === 'owner' ? 'Owner dashboard' : canContribute ? 'Contributor account' : 'Contributor sign-in'}</a>
+      action={<><a className="btn community-account-link" href={accountUrl}>{account?.role === 'owner' ? 'Owner dashboard' : canContribute ? 'Contributor account' : 'Contributor sign-in'}</a>
       {canContribute && <button className="btn primary" type="button" onClick={() => {
         if (section !== 'cases') navigate('cases');
         setTemplate(null);
